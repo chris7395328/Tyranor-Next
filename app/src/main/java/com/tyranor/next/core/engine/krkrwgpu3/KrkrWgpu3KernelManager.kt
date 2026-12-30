@@ -99,7 +99,9 @@ sealed interface KrkrWgpu3DownloadStatus {
  */
 object KrkrWgpu3KernelManager {
     private const val TAG = "KrkrWgpu3Kernel"
-    private const val RELEASES_API =
+    internal const val PRIMARY_RELEASES_API =
+        "https://api.github.com/repos/chris7395328/krkrwgpu3-android/releases?per_page=20"
+    internal const val FALLBACK_RELEASES_API =
         "https://api.github.com/repos/SIRENA-Core/krkrwgpu3-android/releases?per_page=20"
     private const val LIBRARY_ASSET = "libkrkrwgpu3.so"
     private const val RELEASE_CACHE_MS = 30 * 60_000L
@@ -268,22 +270,13 @@ object KrkrWgpu3KernelManager {
         releaseCache.load(retryFailure = true)
     }
 
-    private fun fetchReleases(): KrkrWgpu3ReleasesResult {
-        val raw = try {
-            fetchReleasesJson()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
+    private fun fetchReleases(): KrkrWgpu3ReleasesResult = fetchReleasesFromSources(
+        fetchJson = ::fetchReleasesJson,
+        onNetworkError = { error ->
             Log.w(TAG, "Cannot fetch krkrwgpu3 releases", error)
             AppDiagnostics.record(AppDiagnosticOperation.UPDATE, "KRKR_KERNEL_RELEASES", error = error)
-            return KrkrWgpu3ReleasesResult.Failed(KrkrWgpu3KernelError.NETWORK)
-        }
-        if (raw == null) {
-            return KrkrWgpu3ReleasesResult.Failed(KrkrWgpu3KernelError.NETWORK)
-        }
-        val releases = try {
-            parseKernelReleases(raw)
-        } catch (error: Exception) {
+        },
+        onParseError = { error ->
             Log.w(TAG, "Cannot parse krkrwgpu3 releases", error)
             AppDiagnostics.record(
                 AppDiagnosticOperation.UPDATE,
@@ -291,12 +284,62 @@ object KrkrWgpu3KernelManager {
                 reason = "PARSE",
                 error = error,
             )
-            return KrkrWgpu3ReleasesResult.Failed(KrkrWgpu3KernelError.NETWORK)
+        },
+    )
+
+    internal fun fetchReleasesFromSources(
+        fetchJson: (String) -> String?,
+        onNetworkError: (Throwable) -> Unit = {},
+        onParseError: (Throwable) -> Unit = {},
+    ): KrkrWgpu3ReleasesResult {
+        when (val primary = loadSourceReleases(PRIMARY_RELEASES_API, fetchJson, onNetworkError, onParseError)) {
+            is SourceReleasesResult.Success -> return primary.result
+            is SourceReleasesResult.Failed -> return primary.result
+            SourceReleasesResult.NoFormalReleases -> Unit
         }
-        if (releases.isEmpty()) {
-            return KrkrWgpu3ReleasesResult.Failed(KrkrWgpu3KernelError.NO_RELEASES)
+        return when (val fallback = loadSourceReleases(FALLBACK_RELEASES_API, fetchJson, onNetworkError, onParseError)) {
+            is SourceReleasesResult.Success -> fallback.result
+            is SourceReleasesResult.Failed -> fallback.result
+            SourceReleasesResult.NoFormalReleases -> KrkrWgpu3ReleasesResult.Failed(KrkrWgpu3KernelError.NO_RELEASES)
         }
-        return KrkrWgpu3ReleasesResult.Success(releases)
+    }
+
+    private sealed interface SourceReleasesResult {
+        data class Success(val result: KrkrWgpu3ReleasesResult.Success) : SourceReleasesResult
+        data class Failed(val result: KrkrWgpu3ReleasesResult.Failed) : SourceReleasesResult
+        data object NoFormalReleases : SourceReleasesResult
+    }
+
+    private fun loadSourceReleases(
+        apiUrl: String,
+        fetchJson: (String) -> String?,
+        onNetworkError: (Throwable) -> Unit,
+        onParseError: (Throwable) -> Unit,
+    ): SourceReleasesResult {
+        val raw = try {
+            fetchJson(apiUrl)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            onNetworkError(error)
+            return SourceReleasesResult.Failed(KrkrWgpu3ReleasesResult.Failed(KrkrWgpu3KernelError.NETWORK))
+        }
+        if (raw == null) {
+            return SourceReleasesResult.Failed(KrkrWgpu3ReleasesResult.Failed(KrkrWgpu3KernelError.NETWORK))
+        }
+        val snapshot = try {
+            parseReleasesSnapshot(raw)
+        } catch (error: Exception) {
+            onParseError(error)
+            return SourceReleasesResult.Failed(KrkrWgpu3ReleasesResult.Failed(KrkrWgpu3KernelError.NETWORK))
+        }
+        if (!snapshot.hasFormal) {
+            return SourceReleasesResult.NoFormalReleases
+        }
+        if (snapshot.releases.isEmpty()) {
+            return SourceReleasesResult.Failed(KrkrWgpu3ReleasesResult.Failed(KrkrWgpu3KernelError.NO_RELEASES))
+        }
+        return SourceReleasesResult.Success(KrkrWgpu3ReleasesResult.Success(snapshot.releases))
     }
 
     suspend fun downloadAndSwitch(
@@ -477,9 +520,9 @@ object KrkrWgpu3KernelManager {
             ?.takeIf { it.isNotEmpty() } ?: "libkrkrwgpu3.so"
     }
 
-    private fun fetchReleasesJson(): String? {
+    private fun fetchReleasesJson(apiUrl: String): String? {
         val connection = openHttps(
-            RELEASES_API,
+            apiUrl,
             mapOf(
                 "Accept" to "application/vnd.github+json",
                 "Cache-Control" to "no-cache",
@@ -589,12 +632,19 @@ object KrkrWgpu3KernelManager {
         throw IOException("Too many redirects from $location")
     }
 
-    internal fun parseKernelReleases(raw: String): List<KrkrWgpu3KernelRelease> {
+    private data class ParsedReleases(
+        val hasFormal: Boolean,
+        val releases: List<KrkrWgpu3KernelRelease>,
+    )
+
+    private fun parseReleasesSnapshot(raw: String): ParsedReleases {
         val releases = JSONArray(raw)
+        var hasFormal = false
         val result = mutableListOf<Pair<Instant, KrkrWgpu3KernelRelease>>()
         for (index in 0 until releases.length()) {
             val release = releases.optJSONObject(index) ?: continue
             if (release.optBoolean("draft") || release.optBoolean("prerelease")) continue
+            hasFormal = true
             val tag = release.optString("tag_name").trim()
             if (!TAG_PATTERN.matches(tag)) continue
             val assets = release.optJSONArray("assets") ?: continue
@@ -617,6 +667,12 @@ object KrkrWgpu3KernelManager {
                 sizeBytes = library.optLong("size", 0L),
             )
         }
-        return result.sortedByDescending { it.first }.take(MAX_RELEASES).map { it.second }
+        return ParsedReleases(
+            hasFormal = hasFormal,
+            releases = result.sortedByDescending { it.first }.take(MAX_RELEASES).map { it.second },
+        )
     }
+
+    internal fun parseKernelReleases(raw: String): List<KrkrWgpu3KernelRelease> =
+        parseReleasesSnapshot(raw).releases
 }

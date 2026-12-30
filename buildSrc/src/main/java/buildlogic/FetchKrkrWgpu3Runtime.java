@@ -6,7 +6,6 @@ import java.io.OutputStream;
 import java.io.Reader;
 import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
@@ -35,14 +34,13 @@ import org.gradle.work.DisableCachingByDefault;
 @DisableCachingByDefault(because = "Resolve the latest GitHub release and verify its library on every build")
 public abstract class FetchKrkrWgpu3Runtime extends DefaultTask {
     private static final String NAME = "libkrkrwgpu3.so";
-    private static final String REPO = "SIRENA-Core/krkrwgpu3-android";
-    private static final String LATEST = "https://github.com/" + REPO + "/releases/latest";
-    private static final String RELEASES = "https://github.com/" + REPO + "/releases/download/";
+    static final String PRIMARY_REPO = "chris7395328/krkrwgpu3-android";
+    static final String FALLBACK_REPO = "SIRENA-Core/krkrwgpu3-android";
     private static final String TAG_PATTERN = "native-arm64-[0-9a-f]{7}-[0-9]+";
-    private static final Pattern TAG_LOCATION = Pattern.compile(
-            "https://github\\.com/" + Pattern.quote(REPO) + "/releases/tag/(" + TAG_PATTERN + ")(?:[?#].*)?");
     private static final Pattern CHECKSUM_LINE =
             Pattern.compile("([0-9a-f]{64}) [ *]" + Pattern.quote(NAME));
+
+    record ResolvedRelease(String repo, String tag) {}
 
     @Input public abstract Property<Boolean> getOffline();
     @OutputDirectory public abstract DirectoryProperty getJniDirectory();
@@ -79,6 +77,7 @@ public abstract class FetchKrkrWgpu3Runtime extends DefaultTask {
         Path target = dir.resolve(NAME);
         Path metadata = root.resolve("runtime.properties");
         String release;
+        String resolvedRepo = null;
         String expected;
         if (getOffline().get()) {
             if (!Files.isRegularFile(metadata)) {
@@ -100,12 +99,14 @@ public abstract class FetchKrkrWgpu3Runtime extends DefaultTask {
             }
             getLogger().lifecycle("Reusing verified {} for release {} (offline)", target, release);
         } else {
-            release = resolveLatestRelease();
-            expected = fetchChecksum(release);
+            ResolvedRelease resolved = resolveLatestRelease();
+            resolvedRepo = resolved.repo();
+            release = resolved.tag();
+            expected = fetchChecksum(resolved);
             if (Files.isRegularFile(target) && digest(target).equals(expected)) {
-                getLogger().lifecycle("Reusing verified {} for latest release {}", target, release);
+                getLogger().lifecycle("Reusing verified {} for latest release {} from {}", target, release, resolvedRepo);
             } else {
-                download(release, target, expected);
+                download(resolved, target, expected);
             }
         }
 
@@ -116,7 +117,11 @@ public abstract class FetchKrkrWgpu3Runtime extends DefaultTask {
                 + "internal object KrkrWgpu3RuntimeInfo {\n"
                 + "    const val SHA256: String = \"" + expected + "\"\n"
                 + "}\n");
-        getLogger().lifecycle("Resolved krkrwgpu3 runtime: {} (SHA-256 {})", release, expected);
+        if (resolvedRepo != null) {
+            getLogger().lifecycle("Resolved krkrwgpu3 runtime: {} from {} (SHA-256 {})", release, resolvedRepo, expected);
+        } else {
+            getLogger().lifecycle("Resolved krkrwgpu3 runtime: {} (SHA-256 {})", release, expected);
+        }
     }
 
     private static Properties readPins(Path metadata) throws IOException {
@@ -134,33 +139,75 @@ public abstract class FetchKrkrWgpu3Runtime extends DefaultTask {
         return pins;
     }
 
-    private static String resolveLatestRelease() {
+    private static String latestUrl(String repo) {
+        return "https://github.com/" + repo + "/releases/latest";
+    }
+
+    private static String releaseAssetUrl(String repo, String release, String asset) {
+        return "https://github.com/" + repo + "/releases/download/" + release + "/" + asset;
+    }
+
+    static ResolvedRelease parseLatestRedirect(String repo, int status, String locationHeader) {
+        String latestUrl = latestUrl(repo);
+        if (status < 300 || status >= 400) {
+            throw new GradleException("Cannot resolve latest krkrwgpu3 release: "
+                    + latestUrl + " returned HTTP " + status);
+        }
+        if (locationHeader == null || locationHeader.isBlank()) {
+            throw new GradleException("Cannot resolve latest krkrwgpu3 release: "
+                    + latestUrl + " redirected without a Location");
+        }
+        URI resolved;
+        try {
+            resolved = URI.create(latestUrl).resolve(locationHeader.trim());
+        } catch (IllegalArgumentException e) {
+            throw new GradleException("Cannot resolve latest krkrwgpu3 release from "
+                    + latestUrl + ": " + e.getMessage(), e);
+        }
+        String target = resolved.toString();
+        Pattern emptyReleases = Pattern.compile(
+                "https://github\\.com/" + Pattern.quote(repo) + "/releases/?(?:[?#].*)?");
+        if (emptyReleases.matcher(target).matches()) {
+            return null;
+        }
+        Pattern tagLocation = Pattern.compile(
+                "https://github\\.com/" + Pattern.quote(repo) + "/releases/tag/(" + TAG_PATTERN + ")(?:[?#].*)?");
+        Matcher matcher = tagLocation.matcher(target);
+        if (!matcher.matches()) {
+            throw new GradleException("Unexpected latest krkrwgpu3 release location: " + resolved);
+        }
+        return new ResolvedRelease(repo, matcher.group(1));
+    }
+
+    private ResolvedRelease resolveLatestRelease() {
+        ResolvedRelease primary = probeLatestRelease(PRIMARY_REPO);
+        if (primary != null) {
+            return primary;
+        }
+        getLogger().lifecycle("No published krkrwgpu3 release in {}; falling back to {}", PRIMARY_REPO, FALLBACK_REPO);
+        ResolvedRelease fallback = probeLatestRelease(FALLBACK_REPO);
+        if (fallback != null) {
+            return fallback;
+        }
+        throw new GradleException("Cannot resolve latest krkrwgpu3 release: no releases published in "
+                + PRIMARY_REPO + " or " + FALLBACK_REPO);
+    }
+
+    private static ResolvedRelease probeLatestRelease(String repo) {
+        String latest = latestUrl(repo);
         HttpURLConnection connection = null;
         try {
-            URL url = URI.create(LATEST).toURL();
+            URL url = URI.create(latest).toURL();
             connection = (HttpURLConnection) url.openConnection();
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(30000);
             connection.setReadTimeout(30000);
             connection.setRequestProperty("User-Agent", "TyranorNext-build");
             int status = connection.getResponseCode();
-            if (status < 300 || status >= 400) {
-                throw new GradleException("Cannot resolve latest krkrwgpu3 release: "
-                        + LATEST + " returned HTTP " + status);
-            }
             String location = connection.getHeaderField("Location");
-            if (location == null || location.isBlank()) {
-                throw new GradleException("Cannot resolve latest krkrwgpu3 release: "
-                        + LATEST + " redirected without a Location");
-            }
-            URI resolved = url.toURI().resolve(location.trim());
-            Matcher matcher = TAG_LOCATION.matcher(resolved.toString());
-            if (!matcher.matches()) {
-                throw new GradleException("Unexpected latest krkrwgpu3 release location: " + resolved);
-            }
-            return matcher.group(1);
-        } catch (IOException | URISyntaxException | IllegalArgumentException e) {
-            throw new GradleException("Cannot resolve latest krkrwgpu3 release from " + LATEST
+            return parseLatestRedirect(repo, status, location);
+        } catch (IOException | IllegalArgumentException e) {
+            throw new GradleException("Cannot resolve latest krkrwgpu3 release from " + latest
                     + ": " + e.getMessage(), e);
         } finally {
             if (connection != null) {
@@ -169,8 +216,8 @@ public abstract class FetchKrkrWgpu3Runtime extends DefaultTask {
         }
     }
 
-    private static String fetchChecksum(String release) throws Exception {
-        String url = RELEASES + release + "/SHA256SUMS";
+    private static String fetchChecksum(ResolvedRelease resolved) throws Exception {
+        String url = releaseAssetUrl(resolved.repo(), resolved.tag(), "SHA256SUMS");
         HttpURLConnection connection;
         try {
             connection = open(url);
@@ -191,19 +238,19 @@ public abstract class FetchKrkrWgpu3Runtime extends DefaultTask {
             }
             Matcher matcher = CHECKSUM_LINE.matcher(line);
             if (!matcher.matches() || digest != null) {
-                throw new GradleException("Malformed SHA256SUMS for release " + release + ": " + url);
+                throw new GradleException("Malformed SHA256SUMS for release " + resolved.tag() + ": " + url);
             }
             digest = matcher.group(1);
         }
         if (digest == null) {
-            throw new GradleException("Empty SHA256SUMS for release " + release + ": " + url);
+            throw new GradleException("Empty SHA256SUMS for release " + resolved.tag() + ": " + url);
         }
         return digest;
     }
 
-    private void download(String release, Path target, String expected) throws Exception {
-        String url = RELEASES + release + "/" + NAME;
-        getLogger().lifecycle("Downloading {} (latest release {})", url, release);
+    private void download(ResolvedRelease resolved, Path target, String expected) throws Exception {
+        String url = releaseAssetUrl(resolved.repo(), resolved.tag(), NAME);
+        getLogger().lifecycle("Downloading {} (latest release {} from {})", url, resolved.tag(), resolved.repo());
         Path temp = Files.createTempFile(target.getParent(), NAME, ".tmp");
         HttpURLConnection connection = null;
         try {

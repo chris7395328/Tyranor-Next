@@ -1,5 +1,7 @@
 package com.tyranor.next.core.engine.krkrwgpu3
 
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -192,5 +194,166 @@ class KrkrWgpu3KernelManagerTest {
         assertEquals(published, panel.await())
         assertEquals(published, page.await())
         assertEquals(1, requests)
+    }
+
+    @Test
+    fun usesPrimaryForkReleasesWithoutCallingUpstreamFallback() {
+        val requested = mutableListOf<String>()
+        val result = KrkrWgpu3KernelManager.fetchReleasesFromSources(
+            fetchJson = { url ->
+                requested += url
+                when (url) {
+                    KrkrWgpu3KernelManager.PRIMARY_RELEASES_API ->
+                        "[" + release("native-arm64-aaaaaaa-12") + "]"
+                    else -> error("unexpected fallback request: $url")
+                }
+            },
+        )
+
+        assertEquals(listOf(KrkrWgpu3KernelManager.PRIMARY_RELEASES_API), requested)
+        val success = result as KrkrWgpu3ReleasesResult.Success
+        assertEquals(listOf("native-arm64-aaaaaaa-12"), success.releases.map { it.tag })
+    }
+
+    @Test
+    fun fallsBackToUpstreamWhenPrimaryForkHasNoFormalReleases() {
+        val requested = mutableListOf<String>()
+        val result = KrkrWgpu3KernelManager.fetchReleasesFromSources(
+            fetchJson = { url ->
+                requested += url
+                when (url) {
+                    KrkrWgpu3KernelManager.PRIMARY_RELEASES_API -> "[" +
+                        release("native-arm64-ddddddd-1", draft = true) + "," +
+                        release("native-arm64-eeeeeee-2", prerelease = true) + "]"
+                    KrkrWgpu3KernelManager.FALLBACK_RELEASES_API ->
+                        "[" + release("native-arm64-bbbbbbb-16") + "]"
+                    else -> error("unexpected url: $url")
+                }
+            },
+        )
+
+        assertEquals(
+            listOf(
+                KrkrWgpu3KernelManager.PRIMARY_RELEASES_API,
+                KrkrWgpu3KernelManager.FALLBACK_RELEASES_API,
+            ),
+            requested,
+        )
+        val success = result as KrkrWgpu3ReleasesResult.Success
+        assertEquals(listOf("native-arm64-bbbbbbb-16"), success.releases.map { it.tag })
+    }
+
+    @Test
+    fun fallsBackToUpstreamWhenPrimaryForkReturnsEmptyList() {
+        val requested = mutableListOf<String>()
+        val result = KrkrWgpu3KernelManager.fetchReleasesFromSources(
+            fetchJson = { url ->
+                requested += url
+                when (url) {
+                    KrkrWgpu3KernelManager.PRIMARY_RELEASES_API -> "[]"
+                    KrkrWgpu3KernelManager.FALLBACK_RELEASES_API ->
+                        "[" + release("native-arm64-ccccccc-15") + "]"
+                    else -> error("unexpected url: $url")
+                }
+            },
+        )
+
+        assertEquals(
+            listOf(
+                KrkrWgpu3KernelManager.PRIMARY_RELEASES_API,
+                KrkrWgpu3KernelManager.FALLBACK_RELEASES_API,
+            ),
+            requested,
+        )
+        val success = result as KrkrWgpu3ReleasesResult.Success
+        assertEquals(listOf("native-arm64-ccccccc-15"), success.releases.map { it.tag })
+    }
+
+    @Test
+    fun failsClosedWhenPrimaryForkHasNonMatchingFormalRelease() {
+        val requested = mutableListOf<String>()
+        val result = KrkrWgpu3KernelManager.fetchReleasesFromSources(
+            fetchJson = { url ->
+                requested += url
+                "[" + release("v1.0.0") + "]"
+            },
+        )
+
+        assertEquals(listOf(KrkrWgpu3KernelManager.PRIMARY_RELEASES_API), requested)
+        assertEquals(KrkrWgpu3ReleasesResult.Failed(KrkrWgpu3KernelError.NO_RELEASES), result)
+    }
+
+    @Test
+    fun failsClosedWhenPrimaryForkNetworkCallFails() {
+        val requestedNull = mutableListOf<String>()
+        val nullResult = KrkrWgpu3KernelManager.fetchReleasesFromSources(
+            fetchJson = { url ->
+                requestedNull += url
+                null
+            },
+        )
+        assertEquals(listOf(KrkrWgpu3KernelManager.PRIMARY_RELEASES_API), requestedNull)
+        assertEquals(KrkrWgpu3ReleasesResult.Failed(KrkrWgpu3KernelError.NETWORK), nullResult)
+
+        val requestedError = mutableListOf<String>()
+        var capturedError: Throwable? = null
+        val errorResult = KrkrWgpu3KernelManager.fetchReleasesFromSources(
+            fetchJson = { url ->
+                requestedError += url
+                throw IOException("boom")
+            },
+            onNetworkError = { capturedError = it },
+        )
+        assertEquals(listOf(KrkrWgpu3KernelManager.PRIMARY_RELEASES_API), requestedError)
+        assertEquals(KrkrWgpu3ReleasesResult.Failed(KrkrWgpu3KernelError.NETWORK), errorResult)
+        assertTrue(capturedError is IOException)
+    }
+
+    @Test
+    fun failsClosedOnMalformedPrimaryJsonAndBothEmptySources() {
+        val requestedMalformed = mutableListOf<String>()
+        var capturedParseError: Throwable? = null
+        val malformedResult = KrkrWgpu3KernelManager.fetchReleasesFromSources(
+            fetchJson = { url ->
+                requestedMalformed += url
+                "{not-an-array}"
+            },
+            onParseError = { capturedParseError = it },
+        )
+        assertEquals(listOf(KrkrWgpu3KernelManager.PRIMARY_RELEASES_API), requestedMalformed)
+        assertEquals(KrkrWgpu3ReleasesResult.Failed(KrkrWgpu3KernelError.NETWORK), malformedResult)
+        assertTrue(capturedParseError != null)
+
+        val requestedEmpty = mutableListOf<String>()
+        val emptyResult = KrkrWgpu3KernelManager.fetchReleasesFromSources(
+            fetchJson = { url ->
+                requestedEmpty += url
+                "[]"
+            },
+        )
+        assertEquals(
+            listOf(
+                KrkrWgpu3KernelManager.PRIMARY_RELEASES_API,
+                KrkrWgpu3KernelManager.FALLBACK_RELEASES_API,
+            ),
+            requestedEmpty,
+        )
+        assertEquals(KrkrWgpu3ReleasesResult.Failed(KrkrWgpu3KernelError.NO_RELEASES), emptyResult)
+    }
+
+    @Test(expected = CancellationException::class)
+    fun rethrowsCancellationWithoutFallingBackOrReportingError() {
+        var reportedError = false
+        KrkrWgpu3KernelManager.fetchReleasesFromSources(
+            fetchJson = { url ->
+                if (url == KrkrWgpu3KernelManager.PRIMARY_RELEASES_API) {
+                    throw CancellationException("cancelled")
+                }
+                error("unexpected fallback: $url")
+            },
+            onNetworkError = { reportedError = true },
+            onParseError = { reportedError = true },
+        )
+        assertTrue(!reportedError)
     }
 }

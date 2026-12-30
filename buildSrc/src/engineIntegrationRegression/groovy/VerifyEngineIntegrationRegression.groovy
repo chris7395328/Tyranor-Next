@@ -1,3 +1,4 @@
+import buildlogic.FetchKrkrWgpu3Runtime
 import buildlogic.VerifyEngineIntegration
 import groovy.json.JsonOutput
 import org.gradle.api.GradleException
@@ -371,6 +372,72 @@ class VerifyEngineIntegrationRegression {
                     ['variant=debug', "pack 'sena'", 'duplicate library', 'libsena.so',
                      'NativeRuntimePack.kt PACK_LIBRARIES', 'engine=SOFTPAL'],
                     ['engine=FVP']) { fixture.verify() }
+            },
+            'FetchKrkrWgpu3Runtime accepts matching primary fork release redirect': { Fixture fixture ->
+                def resolved = FetchKrkrWgpu3Runtime.parseLatestRedirect(
+                    FetchKrkrWgpu3Runtime.PRIMARY_REPO,
+                    302,
+                    'https://github.com/chris7395328/krkrwgpu3-android/releases/tag/native-arm64-bfe8c92-16',
+                )
+                assert resolved != null
+                assert resolved.repo() == 'chris7395328/krkrwgpu3-android'
+                assert resolved.tag() == 'native-arm64-bfe8c92-16'
+            },
+            'FetchKrkrWgpu3Runtime treats empty releases redirect as no formal release': { Fixture fixture ->
+                assert FetchKrkrWgpu3Runtime.parseLatestRedirect(
+                    FetchKrkrWgpu3Runtime.PRIMARY_REPO,
+                    302,
+                    '/chris7395328/krkrwgpu3-android/releases',
+                ) == null
+                assert FetchKrkrWgpu3Runtime.parseLatestRedirect(
+                    FetchKrkrWgpu3Runtime.PRIMARY_REPO,
+                    302,
+                    'https://github.com/chris7395328/krkrwgpu3-android/releases',
+                ) == null
+            },
+            'FetchKrkrWgpu3Runtime rejects HTTP 404, unexpected tag, cross-repo redirect, blank Location, http downgrade, and HTTP 200': { Fixture fixture ->
+                expectFailure(['returned HTTP 404']) {
+                    FetchKrkrWgpu3Runtime.parseLatestRedirect(
+                        FetchKrkrWgpu3Runtime.PRIMARY_REPO,
+                        404,
+                        null,
+                    )
+                }
+                expectFailure(['Unexpected latest krkrwgpu3 release location', 'v1.0.0']) {
+                    FetchKrkrWgpu3Runtime.parseLatestRedirect(
+                        FetchKrkrWgpu3Runtime.PRIMARY_REPO,
+                        302,
+                        'https://github.com/chris7395328/krkrwgpu3-android/releases/tag/v1.0.0',
+                    )
+                }
+                expectFailure(['Unexpected latest krkrwgpu3 release location', 'SIRENA-Core']) {
+                    FetchKrkrWgpu3Runtime.parseLatestRedirect(
+                        FetchKrkrWgpu3Runtime.PRIMARY_REPO,
+                        302,
+                        'https://github.com/SIRENA-Core/krkrwgpu3-android/releases/tag/native-arm64-bfe8c92-16',
+                    )
+                }
+                expectFailure(['redirected without a Location']) {
+                    FetchKrkrWgpu3Runtime.parseLatestRedirect(
+                        FetchKrkrWgpu3Runtime.PRIMARY_REPO,
+                        302,
+                        '   ',
+                    )
+                }
+                expectFailure(['Unexpected latest krkrwgpu3 release location', 'http://']) {
+                    FetchKrkrWgpu3Runtime.parseLatestRedirect(
+                        FetchKrkrWgpu3Runtime.PRIMARY_REPO,
+                        302,
+                        'http://github.com/chris7395328/krkrwgpu3-android/releases/tag/native-arm64-bfe8c92-16',
+                    )
+                }
+                expectFailure(['returned HTTP 200']) {
+                    FetchKrkrWgpu3Runtime.parseLatestRedirect(
+                        FetchKrkrWgpu3Runtime.PRIMARY_REPO,
+                        200,
+                        null,
+                    )
+                }
             },
         ]
         cases.each { name, check ->

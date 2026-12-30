@@ -148,4 +148,76 @@ class KirikiriHostSelectionTest {
         )
         assertTrue(scoped.single { it.first == LaunchContract.FONT_GLOBAL_FORCE }.second is Boolean)
     }
+
+    @Test
+    fun krkrwgpu3ExtraArgsAndSteamLanguageResolutionHandleKrkrSteamAndCf() {
+        val root = temporary.newFolder("hxv4-game")
+        val pluginDir = File(root, "plugin").apply { assertTrue(mkdirs()) }
+        File(pluginDir, "krkrsteam.dll").writeText("stub")
+        File(root, "SteamConfig.ini").writeText("[Steam]\r\nLanguage = english\r\n")
+        File(root, "lapla.cf").writeText(
+            """
+            # comment
+            vomstyle="layer"
+            wheel="message"
+            readencoding="Shift_JIS"
+            savedir="bad/override"
+            render="vulkan"
+            datapath="ignored"
+            """.trimIndent(),
+        )
+
+        val autoLang = resolveKrSteamLanguage(root, EngineSettingsStore.KR_PATCH_OVERLAY_AUTO, null) { Charsets.UTF_8 }
+        assertEquals("schinese", autoLang)
+        val offLang = resolveKrSteamLanguage(root, EngineSettingsStore.KR_PATCH_OVERLAY_OFF, null) { Charsets.UTF_8 }
+        assertEquals("english", offLang)
+        val cfArgs = collectSafeKrCfArgs(root, File(root, "data.xp3").absolutePath) { Charsets.UTF_8 }
+        assertEquals(listOf("-vomstyle=layer", "-wheel=message", "-readencoding=Shift_JIS"), cfArgs)
+
+        val args = buildKrkrWgpu3Args(
+            "game/data.xp3",
+            KrWgpu3Output.resolve("auto"),
+            null,
+            listOf("-steamlang=$autoLang") + cfArgs,
+        )
+        assertEquals(
+            listOf(
+                "game/data.xp3",
+                "-render=wgpu",
+                "-steamlang=schinese",
+                "-vomstyle=layer",
+                "-wheel=message",
+                "-readencoding=Shift_JIS",
+            ),
+            args,
+        )
+        assertTrue("SteamConfig.ini" in bridge.KrSafMirror.BOOTSTRAP_FILE_NAMES)
+
+        val quotedRoot = temporary.newFolder("hxv4-quoted")
+        File(quotedRoot, "SteamConfig.ini").writeText("[Steam]\r\nLanguage = \"english\"\r\n")
+        File(quotedRoot, "game.cf").writeText(
+            """
+            --datapath=/bad
+            --savedir=/bad
+            --arcdelim=bad
+            --startup=bad.tjs
+            -wheel="message"
+            """.trimIndent(),
+        )
+        assertEquals(
+            "english",
+            resolveKrSteamLanguage(quotedRoot, EngineSettingsStore.KR_PATCH_OVERLAY_OFF, null) { Charsets.UTF_8 },
+        )
+        assertEquals(
+            listOf("-wheel=message"),
+            collectSafeKrCfArgs(quotedRoot, File(quotedRoot, "data.xp3").absolutePath) { Charsets.UTF_8 },
+        )
+
+        val nonSteamRoot = temporary.newFolder("non-steam-ds")
+        File(nonSteamRoot, "ds.ini").writeText("Language=japanese\r\n")
+        assertEquals(
+            null,
+            resolveKrSteamLanguage(nonSteamRoot, EngineSettingsStore.KR_PATCH_OVERLAY_AUTO, null) { Charsets.UTF_8 },
+        )
+    }
 }

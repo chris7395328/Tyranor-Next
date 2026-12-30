@@ -2,6 +2,10 @@
 
 ## 未发布
 
+- `krkrwgpu3` 接入 KrkrHx v4（Hxv4）与 `bres://` 内嵌启动链免解包直读及 Kirikiri Z 插件兼容（`SteamDrawDevice`、`getLangName`、`wvdecoder`、`GlitchEffect`、`mojibake`、`krkrsteam`、`dmmcloud`、`PackinOne`）；启动器与 SAF 镜像同步接入 `SteamConfig.ini`、`-steamlang`（默认 `schinese`）与安全的 `.cf` 启动参数透传。
+
+- 将 krkrwgpu3 运行库的构建期拉取与应用内更新源切换为优先使用 `chris7395328/krkrwgpu3-android`；仅当该 fork 尚未发布正式 Release 时回退至上游 `SIRENA-Core/krkrwgpu3-android`，保持 `runtime.properties` 两键契约与失败关闭语义不变。
+
 - 修复 CatSystem2 内核改用 `vX.Y.Z` 标签后无法获取更新和构建内置运行库的问题。此前下载的内核仍可使用。
 
 - CatSystem2（OCS2）和 krkrwgpu3 还原内置后自动清理下载库及版本信息，应用进入前台时补清旧版遗留的未激活副本。游戏仍在使用的文件延后清理，krkrwgpu3 本地导入的原文件保留。

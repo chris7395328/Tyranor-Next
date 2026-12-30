@@ -55,16 +55,129 @@ internal fun krEngineVersionExtra(version: String): String = when (version) {
 
 /**
  * krkrwgpu3 gameargs：首项为启动文件绝对路径，随后是渲染后端；存档目录已存在时追加
- * `-savedir`。传入 null 表示不追加，便于纯逻辑回归。
+ * `-savedir`，最后附带额外 TVP 参数（如 `-steamlang` 与安全的 `.cf` 项）。
  */
 internal fun buildKrkrWgpu3Args(
     launchEntry: String,
     output: KrWgpu3Output,
     saveDir: File?,
+    extraArgs: List<String> = emptyList(),
 ): ArrayList<String> {
     val args = arrayListOf(launchEntry, "-render=${output.renderer}")
     if (saveDir != null && saveDir.isDirectory) {
         args.add("-savedir=${saveDir.absolutePath}")
+    }
+    args.addAll(extraArgs)
+    return args
+}
+
+private val KR_STEAM_LANGUAGE_REGEX = Regex("(?im)^\\s*Language\\s*=\\s*([^\\r\\n#;]+)")
+private val KR_CF_OPTION_KEY_REGEX = Regex("^[a-z0-9_-]+$")
+private val KR_CF_SKIP_KEYS = setOf("datapath", "savedir", "save-dir", "render", "arcdelim", "startup")
+
+internal fun directoryContainsSteamPlugin(root: File): Boolean {
+    val candidates = listOf(root, File(root, "plugin"), File(root, "plugin64"))
+    return candidates.any { dir ->
+        dir.isDirectory && dir.listFiles().orEmpty().any { file ->
+            file.isFile && (
+                file.name.equals("FBFSteamPlugin.dll", ignoreCase = true) ||
+                    file.name.equals("krkrsteam.dll", ignoreCase = true)
+                )
+        }
+    }
+}
+
+internal fun resolveKrSteamLanguage(
+    root: File,
+    patchOverlayMode: String,
+    mirrorReader: KrMirrorOverlayReader?,
+    charsetDetector: (ByteArray) -> Charset,
+): String? {
+    if (!root.isDirectory) return null
+    val hasSteamPlugin = directoryContainsSteamPlugin(root)
+    val configNames = listOf("SteamConfig.ini", "ds.ini")
+    var parsedLanguage: String? = null
+    var sawSteamConfigIni = false
+    for (name in configNames) {
+        val file = File(root, name)
+        if (!file.isFile && mirrorReader == null) continue
+        val localSize = if (file.isFile) file.length() else 0L
+        val rawBytes: ByteArray? = when {
+            localSize in 1L..(1024 * 1024L) -> runCatching { file.readBytes() }.getOrNull()
+            localSize > 1024 * 1024L -> null
+            mirrorReader != null -> when (val mirrored = mirrorReader.read(name, 1024 * 1024)) {
+                is KrMirrorOverlayReader.Result.Content -> mirrored.bytes
+                KrMirrorOverlayReader.Result.Absent -> null
+                is KrMirrorOverlayReader.Result.Unavailable -> {
+                    Log.w(TAG, "KRKR $name source unreadable, skipping steam language probe")
+                    null
+                }
+            }
+            else -> null
+        }
+        val bytes = rawBytes ?: continue
+        if (name.equals("SteamConfig.ini", ignoreCase = true)) {
+            sawSteamConfigIni = true
+        }
+        val text = bytes.toString(charsetDetector(bytes))
+        val rawValue = KR_STEAM_LANGUAGE_REGEX.find(text)?.groupValues?.getOrNull(1)?.trim()
+        val value = rawValue?.let { v ->
+            if (v.length >= 2 && (
+                    (v.startsWith('"') && v.endsWith('"')) ||
+                        (v.startsWith('\'') && v.endsWith('\''))
+                    )
+            ) {
+                v.substring(1, v.length - 1).trim()
+            } else {
+                v
+            }
+        }
+        if (!value.isNullOrEmpty()) {
+            parsedLanguage = value
+            break
+        }
+    }
+    if (!hasSteamPlugin && !sawSteamConfigIni) return null
+    if (patchOverlayMode != EngineSettingsStore.KR_PATCH_OVERLAY_OFF) {
+        return "schinese"
+    }
+    return parsedLanguage
+}
+
+internal fun collectSafeKrCfArgs(
+    root: File,
+    pickedLaunchEntry: String,
+    charsetDetector: (ByteArray) -> Charset,
+): List<String> {
+    if (!root.isDirectory) return emptyList()
+    val cfFiles = root.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".cf", ignoreCase = true) }
+    if (cfFiles.isEmpty()) return emptyList()
+    val entryStem = File(pickedLaunchEntry).nameWithoutExtension
+    val chosen = cfFiles.firstOrNull { it.nameWithoutExtension.equals(entryStem, ignoreCase = true) }
+        ?: cfFiles.singleOrNull()
+        ?: return emptyList()
+    if (chosen.length() <= 0L || chosen.length() > 256 * 1024L) return emptyList()
+    val bytes = runCatching { chosen.readBytes() }.getOrNull() ?: return emptyList()
+    val text = bytes.toString(charsetDetector(bytes))
+    val args = ArrayList<String>()
+    val seenKeys = HashSet<String>()
+    for (rawLine in text.lineSequence()) {
+        val line = rawLine.trim()
+        if (line.isEmpty() || line.startsWith(";") || line.startsWith("#")) continue
+        val cleaned = line.trimStart('-')
+        val eq = cleaned.indexOf('=')
+        if (eq <= 0) continue
+        val key = cleaned.substring(0, eq).trim().lowercase(Locale.ROOT)
+        if (key in KR_CF_SKIP_KEYS || !KR_CF_OPTION_KEY_REGEX.matches(key) || !seenKeys.add(key)) continue
+        var value = cleaned.substring(eq + 1).trim()
+        if (value.length >= 2 && (
+                (value.startsWith('"') && value.endsWith('"')) ||
+                    (value.startsWith('\'') && value.endsWith('\''))
+                )
+        ) {
+            value = value.substring(1, value.length - 1)
+        }
+        args.add("-$key=$value")
     }
     return args
 }
@@ -190,7 +303,21 @@ internal class KirikiriAdapter : BuiltinEngineAdapter(
         if (kernel == EngineSettingsStore.KERNEL_KRKRWGPU3) {
             val output = KrWgpu3Output.resolve(settings.krRenderer)
             val saveDir = KrSaveDirectories.location(context, game, path, settings.krScopedSaveDir, safMirror?.mirrorRoot)
-            val args = buildKrkrWgpu3Args(pickedLaunchEntry, output, saveDir)
+            val wgpuMirrorReader = if (prepareOverlays) {
+                safMirror?.let { createKrMirrorOverlayReader(context, it) }
+            } else {
+                null
+            }
+            val extraArgs = ArrayList<String>()
+            val engineRootDir = File(engineRoot)
+            resolveKrSteamLanguage(
+                engineRootDir,
+                settings.krPatchOverlayMode,
+                wgpuMirrorReader,
+                ::detectKrPatchCharset,
+            )?.let { extraArgs.add("-steamlang=$it") }
+            extraArgs.addAll(collectSafeKrCfArgs(engineRootDir, pickedLaunchEntry, ::detectKrPatchCharset))
+            val args = buildKrkrWgpu3Args(pickedLaunchEntry, output, saveDir, extraArgs)
             // krkrwgpu3 内核：gameargs 首项为启动文件绝对路径，后续为 TVP 命令行参数
             return Intent(context, KrkrWgpu3Activity::class.java).apply {
                 putGraphicsPolicyExtras(settings.krGraphics, GraphicsCapabilities.forRuntime(GraphicsFamily.KR, kernel, settings.krEngineVersion))
