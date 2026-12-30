@@ -74,6 +74,8 @@ LITERAL_ALLOWLIST = {
     ROOT / "app" / "src" / "main" / "java" / "com" / "tyranor" / "next" / "core" / "game" / "guide" / "LocalGuideText.kt": 12,
     # AI5WIN 游戏根目录 INI 的 TITLE 原文 → --game 档案匹配键（不是 App 界面文案）
     ROOT / "app" / "src" / "main" / "java" / "com" / "tyranor" / "next" / "core" / "game" / "scan" / "Ai5WinGameCatalog.kt": 7,
+    # KRKR 游戏根目录 Steam 配置文件（SteamConfig.ini 等）的 Language 原文 → Steam 语言标识匹配键（不是 App 界面文案）
+    ROOT / "app" / "src" / "main" / "java" / "com" / "tyranor" / "next" / "core" / "engine" / "builtin" / "KirikiriAdapter.kt": 4,
 }
 
 ENGINE_RES = ROOT / "engine" / "src" / "main" / "res"

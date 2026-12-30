@@ -72,11 +72,22 @@ internal fun buildKrkrWgpu3Args(
 }
 
 private val KR_STEAM_LANGUAGE_REGEX = Regex("(?im)^\\s*Language\\s*=\\s*([^\\r\\n#;]+)")
+private val KR_STEAM_CONFIG_INI_NAMES = listOf(
+    "SteamConfig.ini",
+    "steam_emu.ini",
+    "tenoke.ini",
+    "ALI213.ini",
+    "SmartSteamEmu.ini",
+)
 private val KR_CF_OPTION_KEY_REGEX = Regex("^[a-z0-9_-]+$")
 private val KR_CF_SKIP_KEYS = setOf("datapath", "savedir", "save-dir", "render", "arcdelim", "startup")
 
 internal fun directoryContainsSteamPlugin(root: File): Boolean {
-    val candidates = listOf(root, File(root, "plugin"), File(root, "plugin64"))
+    val candidates = buildList {
+        add(root)
+        findCaseInsensitiveDir(root, "plugin")?.let { add(it) }
+        findCaseInsensitiveDir(root, "plugin64")?.let { add(it) }
+    }
     return candidates.any { dir ->
         dir.isDirectory && dir.listFiles().orEmpty().any { file ->
             file.isFile && (
@@ -87,41 +98,13 @@ internal fun directoryContainsSteamPlugin(root: File): Boolean {
     }
 }
 
-internal fun resolveKrSteamLanguage(
-    root: File,
-    patchOverlayMode: String,
-    mirrorReader: KrMirrorOverlayReader?,
-    charsetDetector: (ByteArray) -> Charset,
-): String? {
-    if (!root.isDirectory) return null
-    val hasSteamPlugin = directoryContainsSteamPlugin(root)
-    val configNames = listOf("SteamConfig.ini", "ds.ini")
-    var parsedLanguage: String? = null
-    var sawSteamConfigIni = false
-    for (name in configNames) {
-        val file = File(root, name)
-        if (!file.isFile && mirrorReader == null) continue
-        val localSize = if (file.isFile) file.length() else 0L
-        val rawBytes: ByteArray? = when {
-            localSize in 1L..(1024 * 1024L) -> runCatching { file.readBytes() }.getOrNull()
-            localSize > 1024 * 1024L -> null
-            mirrorReader != null -> when (val mirrored = mirrorReader.read(name, 1024 * 1024)) {
-                is KrMirrorOverlayReader.Result.Content -> mirrored.bytes
-                KrMirrorOverlayReader.Result.Absent -> null
-                is KrMirrorOverlayReader.Result.Unavailable -> {
-                    Log.w(TAG, "KRKR $name source unreadable, skipping steam language probe")
-                    null
-                }
-            }
-            else -> null
-        }
-        val bytes = rawBytes ?: continue
-        if (name.equals("SteamConfig.ini", ignoreCase = true)) {
-            sawSteamConfigIni = true
-        }
-        val text = bytes.toString(charsetDetector(bytes))
-        val rawValue = KR_STEAM_LANGUAGE_REGEX.find(text)?.groupValues?.getOrNull(1)?.trim()
-        val value = rawValue?.let { v ->
+internal fun normalizeKrSteamLanguage(raw: String): String {
+    val trimmed = raw.trim()
+        .removePrefix("\uFEFF")
+        .substringBefore(';')
+        .substringBefore('#')
+        .trim()
+        .let { v ->
             if (v.length >= 2 && (
                     (v.startsWith('"') && v.endsWith('"')) ||
                         (v.startsWith('\'') && v.endsWith('\''))
@@ -132,16 +115,158 @@ internal fun resolveKrSteamLanguage(
                 v
             }
         }
-        if (!value.isNullOrEmpty()) {
-            parsedLanguage = value
-            break
+    val lower = trimmed.lowercase(Locale.ROOT)
+    return when (lower) {
+        "schinese", "simplified chinese", "chinese (simplified)",
+        "zh-cn", "zh_cn", "zh-hans", "zh_hans", "zh-sg", "zh_sg",
+        "zh", "chs", "sc", "cn", "简体", "简体中文", "中文" -> "schinese"
+        "tchinese", "traditional chinese", "chinese (traditional)",
+        "zh-tw", "zh_tw", "zh-hk", "zh_hk", "zh-mo", "zh_mo",
+        "zh-hant", "zh_hant", "cht", "tc", "tw", "hk",
+        "繁体", "繁體", "繁体中文", "繁體中文" -> "tchinese"
+        "japanese", "ja", "ja-jp", "ja_jp", "jp", "jpn", "日本語", "日语" -> "japanese"
+        "english", "en", "en-us", "en_us", "en-gb", "en_gb", "eng", "英文", "英语" -> "english"
+        "koreana", "korean", "ko", "ko-kr", "ko_kr", "kr", "kor" -> "koreana"
+        else -> lower
+    }
+}
+
+private fun findCaseInsensitiveFile(dir: File, targetName: String): File? {
+    if (!dir.isDirectory) return null
+    val exact = File(dir, targetName)
+    if (exact.isFile) return exact
+    return dir.listFiles().orEmpty().firstOrNull { it.isFile && it.name.equals(targetName, ignoreCase = true) }
+}
+
+private fun findCaseInsensitiveDir(dir: File, targetName: String): File? {
+    if (!dir.isDirectory) return null
+    val exact = File(dir, targetName)
+    if (exact.isDirectory) return exact
+    return dir.listFiles().orEmpty().firstOrNull { it.isDirectory && it.name.equals(targetName, ignoreCase = true) }
+}
+
+private fun readFileBytesCapped(file: File, maxBytes: Int): ByteArray? = runCatching {
+    file.inputStream().use { input ->
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            if (n > maxBytes - out.size()) return@use null
+            out.write(buf, 0, n)
+        }
+        out.toByteArray()
+    }
+}.getOrNull()
+
+private fun readKrSteamConfigBytes(
+    dir: File,
+    canonicalName: String,
+    allowMirrorBootstrap: Boolean,
+    mirrorReader: KrMirrorOverlayReader?,
+): ByteArray? {
+    val maxBytes = 1024 * 1024
+    val file = findCaseInsensitiveFile(dir, canonicalName)
+    if (file != null && file.isFile) {
+        val localSize = file.length()
+        if (localSize in 1L..maxBytes.toLong()) {
+            return readFileBytesCapped(file, maxBytes)
+        }
+        if (localSize > maxBytes.toLong()) {
+            return null
         }
     }
-    if (!hasSteamPlugin && !sawSteamConfigIni) return null
-    if (patchOverlayMode != EngineSettingsStore.KR_PATCH_OVERLAY_OFF) {
-        return "schinese"
+    if (allowMirrorBootstrap && mirrorReader != null) {
+        return when (val mirrored = mirrorReader.read(canonicalName, maxBytes)) {
+            is KrMirrorOverlayReader.Result.Content -> mirrored.bytes
+            KrMirrorOverlayReader.Result.Absent -> null
+            is KrMirrorOverlayReader.Result.Unavailable -> {
+                Log.w(TAG, "KRKR $canonicalName source unreadable, skipping steam language probe")
+                null
+            }
+        }
     }
-    return parsedLanguage
+    return null
+}
+
+private fun parseKrSteamIniLanguage(bytes: ByteArray, charsetDetector: (ByteArray) -> Charset): String? {
+    val text = bytes.toString(charsetDetector(bytes)).removePrefix("\uFEFF")
+    for (match in KR_STEAM_LANGUAGE_REGEX.findAll(text)) {
+        val rawValue = match.groupValues.getOrNull(1) ?: continue
+        val value = normalizeKrSteamLanguage(rawValue)
+        if (value.isNotEmpty()) return value
+    }
+    return null
+}
+
+private fun parseKrForceLanguage(bytes: ByteArray, charsetDetector: (ByteArray) -> Charset): String? {
+    val text = bytes.toString(charsetDetector(bytes)).removePrefix("\uFEFF")
+    for (rawLine in text.lineSequence()) {
+        val line = rawLine.trim().removePrefix("\uFEFF")
+        if (line.isEmpty() || line.startsWith(';') || line.startsWith('#')) continue
+        val value = normalizeKrSteamLanguage(line)
+        if (value.isNotEmpty()) return value
+    }
+    return null
+}
+
+internal fun resolveKrSteamLanguage(
+    root: File,
+    patchOverlayMode: String,
+    mirrorReader: KrMirrorOverlayReader?,
+    charsetDetector: (ByteArray) -> Charset,
+): String? {
+    if (!root.isDirectory) return null
+    val hasSteamPlugin = directoryContainsSteamPlugin(root)
+    var parsedLanguage: String? = null
+    var sawSteamConfigIni = false
+
+    val probeDirs = buildList {
+        add(root to true)
+        findCaseInsensitiveDir(root, "plugin")?.let { add(it to false) }
+    }
+    for ((dir, isRoot) in probeDirs) {
+        if (parsedLanguage != null) break
+        for (name in KR_STEAM_CONFIG_INI_NAMES) {
+            val allowMirror = isRoot && name == "SteamConfig.ini"
+            val bytes = readKrSteamConfigBytes(dir, name, allowMirror, mirrorReader) ?: continue
+            sawSteamConfigIni = true
+            val value = parseKrSteamIniLanguage(bytes, charsetDetector)
+            if (!value.isNullOrEmpty()) {
+                parsedLanguage = value
+                break
+            }
+        }
+    }
+
+    if (parsedLanguage == null) {
+        val steamSettingsDir = findCaseInsensitiveDir(root, "steam_settings")
+        if (steamSettingsDir != null) {
+            readKrSteamConfigBytes(steamSettingsDir, "force_language.txt", false, null)?.let { bytes ->
+                sawSteamConfigIni = true
+                parsedLanguage = parseKrForceLanguage(bytes, charsetDetector)
+            }
+            if (parsedLanguage == null) {
+                readKrSteamConfigBytes(steamSettingsDir, "configs.user.ini", false, null)?.let { bytes ->
+                    sawSteamConfigIni = true
+                    parsedLanguage = parseKrSteamIniLanguage(bytes, charsetDetector)
+                }
+            }
+        }
+    }
+
+    if (parsedLanguage == null) {
+        readKrSteamConfigBytes(root, "ds.ini", true, mirrorReader)?.let { bytes ->
+            parsedLanguage = parseKrSteamIniLanguage(bytes, charsetDetector)
+        }
+    }
+
+    if (!hasSteamPlugin && !sawSteamConfigIni) return null
+    return when (patchOverlayMode) {
+        EngineSettingsStore.KR_PATCH_OVERLAY_FORCE -> "schinese"
+        EngineSettingsStore.KR_PATCH_OVERLAY_OFF -> parsedLanguage
+        else -> if (parsedLanguage != null && parsedLanguage != "english") parsedLanguage else "schinese"
+    }
 }
 
 internal fun collectSafeKrCfArgs(
@@ -880,17 +1005,32 @@ internal class KirikiriAdapter : BuiltinEngineAdapter(
             if (b0 == 0xFF && b1 == 0xFE) return Charsets.UTF_16LE
             if (b0 == 0xFE && b1 == 0xFF) return Charsets.UTF_16BE
         }
-        val sampleSize = bytes.size.coerceAtMost(512)
-        if (sampleSize >= 16) {
-            var evenZeros = 0
-            var oddZeros = 0
-            for (i in 0 until sampleSize) {
-                if (bytes[i].toInt() == 0) {
-                    if (i % 2 == 0) evenZeros++ else oddZeros++
-                }
+        if (bytes.size >= 4 && bytes.size % 2 == 0) {
+            var effectiveSize = bytes.size
+            while (effectiveSize >= 2 &&
+                bytes[effectiveSize - 2].toInt() == 0 &&
+                bytes[effectiveSize - 1].toInt() == 0
+            ) {
+                effectiveSize -= 2
             }
-            if (oddZeros > sampleSize / 4 && oddZeros > evenZeros * 2) return Charsets.UTF_16LE
-            if (evenZeros > sampleSize / 4 && evenZeros > oddZeros * 2) return Charsets.UTF_16BE
+            if (effectiveSize >= 4) {
+                val sampleSize = effectiveSize.coerceAtMost(512)
+                val pairs = sampleSize / 2
+                var evenZeros = 0
+                var oddZeros = 0
+                var leAsciiPairs = 0
+                var beAsciiPairs = 0
+                for (i in 0 until pairs * 2 step 2) {
+                    val b0 = bytes[i].toInt() and 0xFF
+                    val b1 = bytes[i + 1].toInt() and 0xFF
+                    if (b0 == 0) evenZeros++
+                    if (b1 == 0) oddZeros++
+                    if (b1 == 0 && b0 in 0x09..0x7F) leAsciiPairs++
+                    if (b0 == 0 && b1 in 0x09..0x7F) beAsciiPairs++
+                }
+                if (evenZeros == 0 && leAsciiPairs >= 2 && leAsciiPairs * 2 >= pairs) return Charsets.UTF_16LE
+                if (oddZeros == 0 && beAsciiPairs >= 2 && beAsciiPairs * 2 >= pairs) return Charsets.UTF_16BE
+            }
         }
         return Charsets.UTF_8
     }

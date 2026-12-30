@@ -219,6 +219,69 @@ class KirikiriHostSelectionTest {
             null,
             resolveKrSteamLanguage(nonSteamRoot, EngineSettingsStore.KR_PATCH_OVERLAY_AUTO, null) { Charsets.UTF_8 },
         )
+
+        val tchineseRoot = temporary.newFolder("hxv4-tchinese")
+        File(tchineseRoot, "steamconfig.ini").writeText("[Steam]\r\nLanguage = 繁體中文 ; comment\r\n")
+        assertEquals(
+            "tchinese",
+            resolveKrSteamLanguage(tchineseRoot, EngineSettingsStore.KR_PATCH_OVERLAY_AUTO, null) { Charsets.UTF_8 },
+        )
+        assertEquals(
+            "schinese",
+            resolveKrSteamLanguage(tchineseRoot, EngineSettingsStore.KR_PATCH_OVERLAY_FORCE, null) { Charsets.UTF_8 },
+        )
+        assertEquals(
+            "tchinese",
+            resolveKrSteamLanguage(tchineseRoot, EngineSettingsStore.KR_PATCH_OVERLAY_OFF, null) { Charsets.UTF_8 },
+        )
+
+        val emuRoot = temporary.newFolder("hxv4-emu-plugin")
+        val emuPlugin = File(emuRoot, "Plugin").apply { assertTrue(mkdirs()) }
+        File(emuPlugin, "STEAM_EMU.INI").writeText("[Settings]\r\nLanguage=\"ja-JP\"\r\n")
+        assertEquals(
+            "japanese",
+            resolveKrSteamLanguage(emuRoot, EngineSettingsStore.KR_PATCH_OVERLAY_AUTO, null) { Charsets.UTF_8 },
+        )
+
+        val forceLangRoot = temporary.newFolder("hxv4-force-lang")
+        val steamSettings = File(forceLangRoot, "Steam_Settings").apply { assertTrue(mkdirs()) }
+        File(steamSettings, "force_language.txt").writeText("# comment\r\nSimplified Chinese\r\n")
+        assertEquals(
+            "schinese",
+            resolveKrSteamLanguage(forceLangRoot, EngineSettingsStore.KR_PATCH_OVERLAY_AUTO, null) { Charsets.UTF_8 },
+        )
+
+        assertEquals("schinese", normalizeKrSteamLanguage("简体中文"))
+        assertEquals("schinese", normalizeKrSteamLanguage("zh-CN"))
+        assertEquals("tchinese", normalizeKrSteamLanguage("zh_TW"))
+        assertEquals("japanese", normalizeKrSteamLanguage("ja-JP"))
+        assertEquals("english", normalizeKrSteamLanguage("en-US"))
+        assertEquals("koreana", normalizeKrSteamLanguage("ko-KR"))
+
+        val bomFlatRoot = temporary.newFolder("hxv4-bom-flat")
+        File(bomFlatRoot, "SteamConfig.ini").writeBytes(
+            byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) +
+                "Language=tchinese\r\n".toByteArray(Charsets.UTF_8),
+        )
+        assertEquals(
+            "tchinese",
+            resolveKrSteamLanguage(bomFlatRoot, EngineSettingsStore.KR_PATCH_OVERLAY_AUTO, null) { Charsets.UTF_8 },
+        )
+
+        val blankFirstRoot = temporary.newFolder("hxv4-blank-first")
+        File(blankFirstRoot, "SteamConfig.ini").writeText("Language= ; empty\r\nLanguage=japanese\r\n")
+        assertEquals(
+            "japanese",
+            resolveKrSteamLanguage(blankFirstRoot, EngineSettingsStore.KR_PATCH_OVERLAY_AUTO, null) { Charsets.UTF_8 },
+        )
+
+        val bomForceRoot = temporary.newFolder("hxv4-bom-force")
+        val bomSteamSettings = File(bomForceRoot, "steam_settings").apply { assertTrue(mkdirs()) }
+        File(bomSteamSettings, "force_language.txt").writeText("\uFEFFtchinese\r\n")
+        assertEquals(
+            "tchinese",
+            resolveKrSteamLanguage(bomForceRoot, EngineSettingsStore.KR_PATCH_OVERLAY_AUTO, null) { Charsets.UTF_8 },
+        )
     }
 
     @Test

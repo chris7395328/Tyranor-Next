@@ -6,7 +6,7 @@ on:
       release_tag:
         description: GitHub Release tag to publish
         required: false
-        default: v1.89-hxv4.1
+        default: v1.89-hxv4
         type: string
 
 permissions:
@@ -109,15 +109,15 @@ jobs:
       - name: Publish dual APK Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ inputs.release_tag || 'v1.89-hxv4.1' }}
+          TAG_NAME: ${{ inputs.release_tag || 'v1.89-hxv4' }}
         run: |
-          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "release $TAG_NAME already exists; refusing to overwrite" >&2
-            exit 1
-          fi
+          set -euo pipefail
           kr_release="$(awk -F= '$1=="release"{print $2; exit}' build/krkrwgpu3-runtime/runtime.properties)"
           kr_sha="$(awk -F= '$1=="libkrkrwgpu3.so"{print $2; exit}' build/krkrwgpu3-runtime/runtime.properties)"
           test -n "$kr_release" && test -n "$kr_sha"
+          test -f dist-apks/Tyranor-Next-v1.89-hxv4-arm64-v8a.apk
+          test -f dist-apks/Tyranor-Next-v1.89-hxv4-sidebyside-arm64-v8a.apk
+          test -f dist-apks/SHA256SUMS
           cat > dist-apks/RELEASE_NOTES.md <<EOF
           ## Tyranor-Next v1.89 Hxv4 免解包测试版（arm64-v8a）
 
@@ -134,14 +134,53 @@ jobs:
           ### 实机测试使用方式
           1. 安装后添加 Hxv4 游戏目录（如 \`lapla.exe\` 所在目录），无需在 PC 端预解包。
           2. 在 Kirikiri 全局或单游戏「引擎设置」中选择 **krkrwgpu3** 内核（要求 Android 10 / API 29+）。
-          3. 本版已通过本地主机向量测试、JVM/Lint/JS 回归与原生单库门禁；真实商业游戏（如 \`lapla.exe\`）兼容性仍需实机验证。
+          3. 本版已通过本地主机检查、JVM 回归与原生单库门禁；真实商业游戏（如 \`lapla.exe\`）兼容性仍需实机验证。
           4. 默认不含私有 Cubism Core SDK（Live2D 回退为桩实现）；如需在线切换/更新运行库，可在应用内「内核切换与更新」中拉取 \`chris7395328/krkrwgpu3-android\` 正式发布。
           EOF
-          gh release create "$TAG_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "Tyranor-Next v1.89 Hxv4 测试版 (${TAG_NAME})" \
-            --notes-file dist-apks/RELEASE_NOTES.md \
-            dist-apks/Tyranor-Next-v1.89-hxv4-arm64-v8a.apk \
-            dist-apks/Tyranor-Next-v1.89-hxv4-sidebyside-arm64-v8a.apk \
-            dist-apks/SHA256SUMS
+          title="Tyranor-Next v1.89 Hxv4 测试版 (${TAG_NAME})"
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG_NAME" \
+              -f sha="$GITHUB_SHA" -F force=true
+            gh release upload "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
+              dist-apks/Tyranor-Next-v1.89-hxv4-arm64-v8a.apk \
+              dist-apks/Tyranor-Next-v1.89-hxv4-sidebyside-arm64-v8a.apk \
+              dist-apks/SHA256SUMS
+            gh release edit "$TAG_NAME" --repo "$GITHUB_REPOSITORY" \
+              --latest --title "$title" --notes-file dist-apks/RELEASE_NOTES.md
+          else
+            gh release create "$TAG_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --latest \
+              --title "$title" \
+              --notes-file dist-apks/RELEASE_NOTES.md \
+              dist-apks/Tyranor-Next-v1.89-hxv4-arm64-v8a.apk \
+              dist-apks/Tyranor-Next-v1.89-hxv4-sidebyside-arm64-v8a.apk \
+              dist-apks/SHA256SUMS
+          fi
+          releases_json="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+          mapfile -t old_release_ids < <(
+            printf '%s' "$releases_json" | jq -r --arg keep "$TAG_NAME" \
+              '.[][] | ((.tag_name // "") as $t | select($t != $keep and ($t | test("^v[0-9]+\\.[0-9]+-hxv4"))) | .id)'
+          )
+          for rel_id in ${old_release_ids[@]+"${old_release_ids[@]}"}; do
+            if [ -n "$rel_id" ]; then
+              echo "Deleting old release id: $rel_id"
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$rel_id"
+            fi
+          done
+          tags_json="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/tags?per_page=100")"
+          mapfile -t old_tags < <(
+            printf '%s' "$tags_json" | jq -r --arg keep "$TAG_NAME" \
+              '.[][] | select(.name != $keep and (.name | test("^v[0-9]+\\.[0-9]+-hxv4"))) | .name'
+          )
+          for old_tag in ${old_tags[@]+"${old_tags[@]}"}; do
+            if [ -n "$old_tag" ]; then
+              echo "Deleting old tag: $old_tag"
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$old_tag"
+            fi
+          done
+          final_json="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+          count="$(printf '%s' "$final_json" | jq '[.[][] | (.tag_name // "") | select(test("^v[0-9]+\\.[0-9]+-hxv4"))] | length')"
+          echo "Remaining hxv4 releases count: $count"
+          test "$count" -eq 1

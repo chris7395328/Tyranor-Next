@@ -4,6 +4,8 @@
 
 - `krkrwgpu3` 接入 KrkrHx v4（Hxv4）与 `bres://` 内嵌启动链免解包直读及 Kirikiri Z 插件兼容（`SteamDrawDevice`、`getLangName`、`wvdecoder`、`GlitchEffect`、`mojibake`、`krkrsteam`、`dmmcloud`、`PackinOne`）；启动器与 SAF 镜像同步接入 `SteamConfig.ini`、`-steamlang`（默认 `schinese`）与安全的 `.cf` 启动参数透传。
 - 修复 `krkrwgpu3` 启动 Hxv4 游戏误报 `corrupted execution file` 的问题（需配合最新 `krkrwgpu3` 运行库）：修正 `CompoundStorageMediaInstance` 在 TJS2 空成员名属性探测时返回 `TJS_E_NOTIMPL`、修复切至 `arc://./` 后相对路径 `addAutoPath` / `>subdir/` / `removeAutoPath` 解析（补齐 `Storages.rootDomain_` 并加强相对路径越界校验）、补充 `TEXT/127` BOM/UTF-8 兼容与受控 salt 扫描上限、在启动器与内核两侧解码 `.cf` 引号值内的 Kirikiri 转义（`\xH`–`\xHHHH`、基础转义与严格 UTF-8 替代符），并补充 `TVPAddImportantLog` 关键诊断日志。
+- 修复 `krkrwgpu3` 运行 Hxv4 游戏时缺少立绘与语言回退英文的问题：修复 `psd.dll` 在 `CheckExistentStorage` 与 `addToStorage` 中误用首次 `/` 与 `.` 匹配导致文件夹图层与 `arc://./` 路径失配、补充无 Unicode 块时的 Shift-JIS 图层名解码及 `clear()` / `layer_type_text`；为 `CompoundStorageBackend` 增加子目录裸文件名回退并将 `ResolveOpenFlagByAdler` 提升为按最小条目优先校验（上限 32 MB）；修正 `getLangName.dll` 的 `System.getCurrentUILangName()` 保留完整 BCP-47 区域标签（如 `zh-CN`），修正 `krkrsteam.dll` 的 `isBroadcasting` 方法注册、`appID` 键及 `restartAppIfNecessary` / `initializeSteamAPI` 别名；内核与启动器统一不区分大小写探测多种 Steam 配置文件、UTF-16LE（含无 BOM）解码与语言别名归一化，`自动` 模式保留配置中的非 `english` 语言，并在全局与单游戏引擎设置中对 `krkrwgpu3` 恢复显示「KRKR 虚拟 patch.tjs 补丁」模式选项。
+- 调整 fork 发布工作流（`fork-native-release.yml` 与 `hxv4-release.yml`）：每次构建覆盖旧 Release 并清理历史 Release 与旧标签，仅保留最新单一发布。
 
 - 将 krkrwgpu3 运行库的构建期拉取与应用内更新源切换为优先使用 `chris7395328/krkrwgpu3-android`；仅当该 fork 尚未发布正式 Release 时回退至上游 `SIRENA-Core/krkrwgpu3-android`，保持 `runtime.properties` 两键契约与失败关闭语义不变。
 
