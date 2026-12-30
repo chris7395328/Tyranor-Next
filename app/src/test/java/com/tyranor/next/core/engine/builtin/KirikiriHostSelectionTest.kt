@@ -220,4 +220,63 @@ class KirikiriHostSelectionTest {
             resolveKrSteamLanguage(nonSteamRoot, EngineSettingsStore.KR_PATCH_OVERLAY_AUTO, null) { Charsets.UTF_8 },
         )
     }
+
+    @Test
+    fun collectSafeKrCfArgsDecodesKirikiriHexEscapesAndSkipsDangerousKeys() {
+        val root = temporary.newFolder("hxv4-hex-cf")
+        File(root, "lapla.cf").writeText(
+            """
+            datapath="\x24\x28\x61\x70\x70\x64\x61\x74\x61\x70\x61\x74\x68\x29\x2f\x50\x75\x72\x70\x6c\x65"
+            vomstyle="\x6C\x61\x79\x65\x72"
+            wheel="\x6D\x65\x73\x73\x61\x67\x65"
+            steam="\x79\x65\x73"
+            title="\x3042"
+            esc="a\\b\"c\'d\te"
+            bad="\xZZ\x"
+            nul="a\x00g"
+            nul2="a\x00\x62"
+            sur="\xD83D\xDE00"
+            readencoding=Shift_JIS
+            custom=foo\x61
+            win="C:\dir\file"
+            single='\x61\X42'
+            crlf="a\nb\rc"
+            trail="abc\"
+            trailbs="abc\\"
+            empty=""
+            lonehi="\xD83D"
+            lonelo="\xDE00"
+            split="\xD83D\x00\xDE00"
+            fullwidth="\x１\xａ"
+            """.trimIndent(),
+        )
+
+        val cfArgs = collectSafeKrCfArgs(root, File(root, "data.xp3").absolutePath) { Charsets.UTF_8 }
+        assertEquals(
+            listOf(
+                "-vomstyle=layer",
+                "-wheel=message",
+                "-steam=yes",
+                "-title=あ",
+                "-esc=a\\b\"c'd\te",
+                "-bad=\\xZZ\\x",
+                "-nul=ag",
+                "-nul2=ab",
+                "-sur=😀",
+                "-readencoding=Shift_JIS",
+                "-custom=foo\\x61",
+                "-win=C:\\dir\\file",
+                "-single=aB",
+                "-crlf=a\nb\rc",
+                "-trail=abc\\",
+                "-trailbs=abc\\",
+                "-empty=",
+                "-lonehi=\uFFFD",
+                "-lonelo=\uFFFD",
+                "-split=\uFFFD\uFFFD",
+                "-fullwidth=\\x１\\xａ",
+            ),
+            cfArgs,
+        )
+    }
 }

@@ -175,11 +175,121 @@ internal fun collectSafeKrCfArgs(
                     (value.startsWith('\'') && value.endsWith('\''))
                 )
         ) {
-            value = value.substring(1, value.length - 1)
+            value = unescapeKrCfQuotedValue(value.substring(1, value.length - 1))
         }
         args.add("-$key=$value")
     }
     return args
+}
+
+private fun parseAsciiHexDigit(ch: Char): Int = when (ch) {
+    in '0'..'9' -> ch - '0'
+    in 'a'..'f' -> ch - 'a' + 10
+    in 'A'..'F' -> ch - 'A' + 10
+    else -> -1
+}
+
+private fun tryReadKrCfHexEscape(raw: String, xPos: Int): Long {
+    if (xPos >= raw.length || (raw[xPos] != 'x' && raw[xPos] != 'X')) return -1L
+    var j = xPos + 1
+    var code = 0
+    var digits = 0
+    while (j < raw.length && digits < 4) {
+        val d = parseAsciiHexDigit(raw[j])
+        if (d < 0) break
+        code = (code shl 4) or d
+        j++
+        digits++
+    }
+    if (digits == 0) return -1L
+    return (j.toLong() shl 16) or (code and 0xFFFF).toLong()
+}
+
+private fun unescapeKrCfQuotedValue(raw: String): String {
+    if ('\\' !in raw) return raw
+    val out = StringBuilder(raw.length)
+    var i = 0
+    while (i < raw.length) {
+        val ch = raw[i]
+        if (ch != '\\') {
+            out.append(ch)
+            i++
+            continue
+        }
+        if (i + 1 >= raw.length) {
+            out.append('\\')
+            break
+        }
+        when (val next = raw[i + 1]) {
+            '\\' -> {
+                out.append('\\')
+                i += 2
+            }
+            '"' -> {
+                out.append('"')
+                i += 2
+            }
+            '\'' -> {
+                out.append('\'')
+                i += 2
+            }
+            'n' -> {
+                out.append('\n')
+                i += 2
+            }
+            'r' -> {
+                out.append('\r')
+                i += 2
+            }
+            't' -> {
+                out.append('\t')
+                i += 2
+            }
+            'x', 'X' -> {
+                val parsed = tryReadKrCfHexEscape(raw, i + 1)
+                if (parsed < 0L) {
+                    out.append('\\').append(next)
+                    i += 2
+                } else {
+                    val code = (parsed and 0xFFFFL).toInt()
+                    val nextPos = (parsed ushr 16).toInt()
+                    when {
+                        code == 0 -> {
+                            i = nextPos
+                        }
+                        code in 0xD800..0xDBFF -> {
+                            val lowParsed = if (nextPos + 1 < raw.length && raw[nextPos] == '\\') {
+                                tryReadKrCfHexEscape(raw, nextPos + 1)
+                            } else {
+                                -1L
+                            }
+                            val lowCode = if (lowParsed >= 0L) (lowParsed and 0xFFFFL).toInt() else -1
+                            if (lowCode in 0xDC00..0xDFFF) {
+                                out.append(code.toChar()).append(lowCode.toChar())
+                                i = (lowParsed ushr 16).toInt()
+                            } else {
+                                out.append('\uFFFD')
+                                i = nextPos
+                            }
+                        }
+                        code in 0xDC00..0xDFFF -> {
+                            out.append('\uFFFD')
+                            i = nextPos
+                        }
+                        else -> {
+                            out.append(code.toChar())
+                            i = nextPos
+                        }
+                    }
+                }
+            }
+            else -> {
+                out.append('\\').append(next)
+                i += 2
+            }
+        }
+    }
+    return out.toString()
 }
 
 internal val kirikiriAdapter = KirikiriAdapter()
