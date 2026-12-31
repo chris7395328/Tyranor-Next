@@ -95,7 +95,7 @@ import com.tyranor.next.ui.common.AppNavItem
 import com.tyranor.next.ui.common.QQ_GROUP_URL
 import com.tyranor.next.ui.common.AppAlertDialog
 import com.tyranor.next.ui.common.AppBottomSheet
-import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.AppSecondaryTopBar
 import com.tyranor.next.ui.common.AppTopBar
 import com.tyranor.next.ui.common.CoachAnchor
@@ -654,14 +654,14 @@ fun SettingsScreen(
             title = { Text(stringResource(R.string.settings_input_dir_title), style = MaterialTheme.typography.titleMedium) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppSearchField(
-                        query = pathInput,
-                        onQueryChange = { pathInput = it },
+                    AppInputField(
+                        value = pathInput,
+                        onValueChange = { pathInput = it },
                         // 路径无效：输入框横向抖动衰减（只改绘制图层）
                         modifier = Modifier.shakeOnTrigger(pathRejects),
-                        onSearch = savePath,
+                        onSubmit = savePath,
                         leadingIcon = painterResource(R.drawable.ic_sheet_folder),
-                        iconContentDescription = stringResource(R.string.settings_input_dir_title),
+                        label = stringResource(R.string.settings_input_dir_title),
                         imeAction = ImeAction.Done,
                         textStyle = MaterialTheme.typography.bodyMedium,
                     )
@@ -2008,16 +2008,16 @@ private fun TextValueDialog(
             // 输入区内禁用全部点击/按压反馈（无涟漪）
             CompositionLocalProvider(LocalIndication provides NoIndication) {
                 Column {
-                    AppSearchField(
-                        query = text,
-                        onQueryChange = { text = sanitize?.invoke(it) ?: it },
+                    AppInputField(
+                        value = text,
+                        onValueChange = { text = sanitize?.invoke(it) ?: it },
                         // 输入框先于说明文字升起；无效提交时横向抖动衰减
                         modifier = Modifier
                             .staggeredEntrance(1, distance = 10.dp, stepMillis = 40L)
                             .shakeOnTrigger(rejects),
-                        onSearch = { if (canConfirm) onConfirm(normalized) else rejects++ },
+                        onSubmit = { if (canConfirm) onConfirm(normalized) else rejects++ },
                         leadingIcon = painterResource(R.drawable.ic_sheet_rename),
-                        iconContentDescription = title,
+                        label = title,
                         imeAction = ImeAction.Done,
                         keyboardType = keyboardType,
                         textStyle = MaterialTheme.typography.bodyMedium,

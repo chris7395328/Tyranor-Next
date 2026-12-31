@@ -152,6 +152,7 @@
   **例外（游戏画框页面条目直角）**：页面内条目 / 卡片（MiuixCard 设置卡、`AppSectionCard` 分组卡、`AppNavItem`、入口卡、游戏卡片、各页面卡片等）统一使用
   `AppItemShape`（Miuix 用 `AppItemCornerRadius`）——游戏画框外观下为直角（`RectangleShape` / 0dp），
   其余外观下等于 `AppComponentShape` / `AppComponentCornerRadius`；弹窗、抽屉、按钮、导航、标签栏等其它组件不得援引。
+  **例外（页面搜索框）**：`AppSearchField` 沿用 Miuix 胶囊（`CircleShape`），不跟随应用圆角；弹窗输入框 `AppInputField` 仍用 `AppComponentShape`。
 - 游戏页的瀑布、网格和封面流卡片经 `AppShapes.kt` 的 `gameCardShape` 取值，裁切与玻璃描边共用该形状。「游戏卡片单独圆角」默认关闭，跟随应用圆角；开启后使用保存的独立值。
 
 游戏盒实物轮廓的适用范围见[书架与藏书阁](game-shelf.md#书架与藏书阁)。透镜底栏的专用形状见[动效与窗口规范](ui-motion.md)，应用内提示条与原生按键编辑器的豁免见[公共组件规范](ui-components.md)。

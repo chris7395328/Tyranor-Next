@@ -17,11 +17,14 @@ import java.util.UUID
 /** 单个镜像未能导入的原因，文案由 UI 映射。 */
 enum class Cs2DiscError { UNSUPPORTED_IMAGE, NOT_CATSYSTEM2, CORRUPTED, TARGET_EXISTS, NO_SPACE, IO }
 
+enum class Cs2FwpRequirement { PASSWORD, PASSWORD_AND_DLL }
+
 data class Cs2DiscOutcome(
     val imageName: String,
     /** 成功时为所选目录下新建的游戏文件夹名。 */
     val folderName: String? = null,
     val error: Cs2DiscError? = null,
+    val fwpRequirement: Cs2FwpRequirement? = null,
 )
 
 data class Cs2DiscProgress(
@@ -36,7 +39,7 @@ data class Cs2DiscProgress(
  * 从 ISO / MDF 封盘镜像提取 CatSystem2 游戏。
  *
  * 光盘把安装后的文件原样放在根目录或 `setup/`、`data/` 之类的子目录里，找到同时含
- * `config/startup.xml` 与 KIF 封包的目录即为游戏根，整个取出就能直接运行。
+ * `config/startup.xml` 与 KIF 封包或 FrontWing 安装介质的目录作为游戏根。
  * 主程序也一并取出，OCS2 要从中读取封包密钥。
  */
 internal object Cs2DiscImporter {
@@ -67,7 +70,7 @@ internal object Cs2DiscImporter {
 
     /** 供游戏扫描区分 CatSystem2 光盘与 PSP 的 `.iso`。读不了的文件按「不是」处理。 */
     fun isCatSystem2Image(file: File): Boolean = try {
-        DiscImage.open(file)?.use { it.systemId != PSP_SYSTEM_ID && findGameRoot(it, ::checkInterrupted) != null } == true
+        DiscImage.open(file)?.use { findGameRoot(it, ::checkInterrupted) != null } == true
     } catch (_: IOException) {
         false
     } catch (_: SecurityException) {
@@ -91,8 +94,9 @@ internal object Cs2DiscImporter {
             val disc = DiscImage.open(image) ?: return failed(Cs2DiscError.UNSUPPORTED_IMAGE)
             disc.use {
                 val gameRoot = findGameRoot(disc, checkCancelled) ?: return failed(Cs2DiscError.NOT_CATSYSTEM2)
-                val files = collectFiles(disc, gameRoot, checkCancelled)
-                val folderName = folderName(disc, gameRoot, image)
+                val files = collectFiles(disc, gameRoot.directory, checkCancelled)
+                val requirement = if (gameRoot.needsFwp) prepareFwp(disc, files) else null
+                val folderName = outputName(outputRoot, image, folderName(disc, gameRoot.directory, image))
                 val target = File(outputRoot, folderName)
                 if (target.exists()) return failed(Cs2DiscError.TARGET_EXISTS)
                 val total = files.sumOf { it.entry.size }
@@ -113,7 +117,7 @@ internal object Cs2DiscImporter {
                     // 本次新建的目录，没来得及写标记时也要移除；非空时不会删除。
                     staging.delete()
                 }
-                Cs2DiscOutcome(image.name, folderName = folderName)
+                Cs2DiscOutcome(image.name, folderName = folderName, fwpRequirement = requirement)
             }
         } catch (error: DiscImageCorruptException) {
             AppDiagnostics.record(AppDiagnosticOperation.CS2_DISC, "IMPORT", "CORRUPTED", error)
@@ -127,8 +131,11 @@ internal object Cs2DiscImporter {
         }
     }
 
-    private fun findGameRoot(disc: DiscImage, checkCancelled: () -> Unit = {}): DiscEntry? {
-        var best: DiscEntry? = null
+    private class GameRoot(val directory: DiscEntry, val needsFwp: Boolean)
+
+    private fun findGameRoot(disc: DiscImage, checkCancelled: () -> Unit = {}): GameRoot? {
+        if (disc.systemId == PSP_SYSTEM_ID) return null
+        var best: GameRoot? = null
         var bestSize = 0L
         // 正常光盘不会有两条记录指向同一目录。入队前就去重并计数，损坏镜像撑不大候选队列。
         val queued = hashSetOf(disc.root.extents.first().sector)
@@ -138,12 +145,18 @@ internal object Cs2DiscImporter {
             for (directory in level) {
                 checkCancelled()
                 val children = disc.list(directory)
-                val archives = children.filter { !it.isDirectory && it.name.endsWith(".int", ignoreCase = true) }
-                val size = archives.sumOf { it.size }
-                if (archives.size >= MIN_ARCHIVES && size > bestSize && hasStartupConfig(disc, children, checkCancelled) &&
-                    archives.any { disc.readHead(it, KIF_MAGIC.size).contentEquals(KIF_MAGIC) }
+                val archives = Cs2Archives<DiscEntry>()
+                for (child in children) {
+                    if (!child.isDirectory) archives.add(child.name.lowercase(Locale.ROOT), child)
+                }
+                val size = archives.totalSize { it.size }
+                if (size > bestSize && archives.hasEnoughArchives && hasStartupConfig(disc, children, checkCancelled) &&
+                    archives.matchesDisc {
+                        checkCancelled()
+                        disc.readHead(it, Cs2Archives.KIF_BYTES)
+                    }
                 ) {
-                    best = directory
+                    best = GameRoot(directory, archives.needsFwp)
                     bestSize = size
                 }
                 if (depth == MAX_GAME_ROOT_DEPTH - 1) continue
@@ -166,7 +179,24 @@ internal object Cs2DiscImporter {
 
     private class DiscFile(val path: String, val entry: DiscEntry)
 
-    private fun collectFiles(disc: DiscImage, gameRoot: DiscEntry, checkCancelled: () -> Unit): List<DiscFile> {
+    /** 安装器有时把 DLL 放在光盘根而非游戏目录。只复制指定文件，不执行安装器。 */
+    private fun prepareFwp(disc: DiscImage, files: MutableList<DiscFile>): Cs2FwpRequirement {
+        if (files.none { it.path.equals(FWP_DLL, ignoreCase = true) }) {
+            val candidates = disc.list(disc.root).filter { !it.isDirectory && it.name.equals(FWP_DLL, ignoreCase = true) }
+            if (candidates.size > 1) throw DiscImageCorruptException("duplicate FWP library")
+            candidates.singleOrNull()?.let {
+                disc.requireInside(it)
+                files.add(DiscFile(FWP_DLL, it))
+            }
+        }
+        return if (files.any { it.path.equals(FWP_DLL, ignoreCase = true) && it.entry.size > 0 }) {
+            Cs2FwpRequirement.PASSWORD
+        } else {
+            Cs2FwpRequirement.PASSWORD_AND_DLL
+        }
+    }
+
+    private fun collectFiles(disc: DiscImage, gameRoot: DiscEntry, checkCancelled: () -> Unit): MutableList<DiscFile> {
         val files = ArrayList<DiscFile>()
         val visited = HashSet<Long>()
         val paths = HashSet<String>()
@@ -221,18 +251,34 @@ internal object Cs2DiscImporter {
         }
     }
 
+    /** 同名目录可能只是用户存放镜像的上级目录。固定备用名，重复导入仍拒绝覆盖。 */
+    private fun outputName(outputRoot: File, image: File, title: String): String {
+        val target = File(outputRoot, title)
+        if (!target.isDirectory || !image.canonicalFile.toPath().startsWith(target.canonicalFile.toPath())) {
+            return title
+        }
+        val children = target.listFiles() ?: return title
+        for (config in children) {
+            if (!config.name.equals("config", ignoreCase = true) || !config.isDirectory) continue
+            val entries = config.listFiles() ?: return title
+            if (entries.any { it.name.equals("startup.xml", ignoreCase = true) && it.isFile }) return title
+        }
+        val suffix = " (CatSystem2)"
+        return (sanitizeFolderName(title, MAX_FOLDER_BYTES - suffix.length) ?: DEFAULT_FOLDER) + suffix
+    }
+
     /** 安装脚本里的正式标题最适合刮削，没有时用镜像文件名。 */
     private fun folderName(disc: DiscImage, gameRoot: DiscEntry, image: File): String {
         val script = disc.list(gameRoot).firstOrNull { !it.isDirectory && it.name.equals("install.dfn", ignoreCase = true) }
         val title = script?.let { INSTALL_TITLE.find(String(disc.readHead(it, MAX_SCRIPT_BYTES), CP932)) }?.groupValues?.get(1)
-        return title?.let(::sanitizeFolderName) ?: sanitizeFolderName(image.nameWithoutExtension) ?: DEFAULT_FOLDER
+        return title?.let { sanitizeFolderName(it) } ?: sanitizeFolderName(image.nameWithoutExtension) ?: DEFAULT_FOLDER
     }
 
-    internal fun sanitizeFolderName(name: String): String? {
+    internal fun sanitizeFolderName(name: String, maxBytes: Int = MAX_FOLDER_BYTES): String? {
         // 每个字符至少一个字节，先按字符截短，避免对超长标题反复整串编码。
-        var result = name.take(MAX_FOLDER_BYTES).dropLastWhile(Char::isHighSurrogate)
+        var result = name.take(maxBytes).dropLastWhile(Char::isHighSurrogate)
             .map { if (it.isISOControl() || it in "\\/:*?\"<>|") ' ' else it }.joinToString("")
-        while (result.toByteArray().size > MAX_FOLDER_BYTES) {
+        while (result.toByteArray().size > maxBytes) {
             result = result.dropLast(if (result.length > 1 && result.last().isLowSurrogate()) 2 else 1)
         }
         return result.trim { it.isWhitespace() || it == '.' }.ifEmpty { null }
@@ -248,7 +294,7 @@ internal object Cs2DiscImporter {
     private const val MAX_TREE_DEPTH = 16
     private const val MAX_RECORDS = 200_000
     private const val MAX_DIRECTORIES = 4096
-    private const val MIN_ARCHIVES = 2
+    private const val FWP_DLL = "fwinstps.dll"
     private const val MAX_SCRIPT_BYTES = 64 * 1024
     private const val MAX_FOLDER_BYTES = 180
     private const val FREE_SPACE_HEADROOM = 64L * 1024 * 1024
@@ -258,7 +304,6 @@ internal object Cs2DiscImporter {
     private const val DEFAULT_FOLDER = "CatSystem2"
     private const val PSP_SYSTEM_ID = "PSP GAME"
     private val IMAGE_EXTENSIONS = setOf("iso", "mdf")
-    private val KIF_MAGIC = byteArrayOf('K'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 0)
     private val CP932: Charset = Charset.forName("windows-31j")
     private val INSTALL_TITLE = Regex("""^[ \t]*title[ \t]+"([^"\r\n]+)"""", setOf(RegexOption.MULTILINE, RegexOption.IGNORE_CASE))
 

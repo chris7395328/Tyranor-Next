@@ -92,7 +92,7 @@ import com.tyranor.next.theme.TopBarContentColor
 import com.tyranor.next.theme.glassBorder
 import com.tyranor.next.ui.common.AppAlertDialog
 import com.tyranor.next.ui.common.AppNavItem
-import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.AppSecondaryTopBar
 import com.tyranor.next.ui.common.ArrowPreference
 import com.tyranor.next.ui.common.DialogActionButton
@@ -3254,15 +3254,15 @@ private fun OverrideText(
                 // 弹窗点击反馈规范：输入区内禁用全部点击/按压反馈（无涟漪）
                 CompositionLocalProvider(LocalIndication provides NoIndication) {
                     Column {
-                        AppSearchField(
-                            query = text,
-                            onQueryChange = {
+                        AppInputField(
+                            value = text,
+                            onValueChange = {
                                 val sanitized = sanitize?.invoke(it) ?: it
                                 // 过滤掉了用户刚输入的内容 = 这次输入无效
                                 if (sanitized != it) rejectTick++
                                 text = sanitized
                             },
-                            onSearch = {
+                            onSubmit = {
                                 if (canConfirm) {
                                     onSet(normalized); showDialog = false
                                 } else {
@@ -3270,7 +3270,7 @@ private fun OverrideText(
                                 }
                             },
                             leadingIcon = painterResource(R.drawable.ic_sheet_rename),
-                            iconContentDescription = label,
+                            label = label,
                             imeAction = ImeAction.Done,
                             keyboardType = keyboardType,
                             textStyle = MaterialTheme.typography.bodyMedium,

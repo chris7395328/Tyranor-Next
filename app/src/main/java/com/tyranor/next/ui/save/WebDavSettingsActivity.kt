@@ -60,7 +60,7 @@ import com.tyranor.next.theme.AppItemCornerRadius
 import com.tyranor.next.ui.common.AppAlertDialog
 import com.tyranor.next.ui.common.AppNavItem
 import com.tyranor.next.ui.common.AppScreenActivity
-import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.AppSecondaryTopBar
 import com.tyranor.next.ui.common.BottomInsetSpacer
 import com.tyranor.next.ui.common.NoIndication
@@ -148,6 +148,8 @@ private fun WebDavSettingsScreen() {
     var loaded by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var configError by remember { mutableStateOf<String?>(null) }
+    // 失败原因是输入内容本身；密钥不可用、写入失败等不应把输入框标红
+    var configInputInvalid by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var operationJob by remember { mutableStateOf<Job?>(null) }
     var masterTarget by remember { mutableStateOf<Boolean?>(null) }
@@ -237,6 +239,7 @@ private fun WebDavSettingsScreen() {
                 throw cancelled
             } catch (failure: Exception) {
                 if (config.enabled && WebDavSettingsStore.isEnabled(context)) {
+                    configInputInvalid = (failure as? SaveSyncException)?.code == SaveSyncError.INVALID_CONFIG
                     configError = failureMessage(failure)
                 }
             } finally {
@@ -716,16 +719,17 @@ private fun WebDavSettingsScreen() {
                     }
                     // 保存被拒绝（地址校验 / 写入失败）时左右抖一下
                     CompositionLocalProvider(LocalIndication provides NoIndication) {
-                        AppSearchField(
+                        AppInputField(
                             modifier = Modifier.shakeOnTrigger(configError),
-                            query = editText,
-                            onQueryChange = {
+                            isError = configError != null && configInputInvalid,
+                            value = editText,
+                            onValueChange = {
                                 editText = it
                                 configError = null
                             },
-                            onSearch = { commitEdit(field) },
+                            onSubmit = { commitEdit(field) },
                             leadingIcon = painterResource(field.icon),
-                            iconContentDescription = stringResource(field.title),
+                            label = stringResource(field.title),
                             textStyle = MaterialTheme.typography.bodyMedium,
                             imeAction = ImeAction.Done,
                             autofillContentType = field.autofillContentType,

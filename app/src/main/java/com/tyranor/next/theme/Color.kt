@@ -524,6 +524,15 @@ val DialogItemSurface: Color
         else -> PageGrey
     }
 
+/** 复古玻璃输入框凹槽：叠在深色面板上的 40% 黑。 */
+internal val InputGlassWell = Color(0x66000000)
+
+/** 流光玻璃输入框凹槽：比白膜条目暗一档，保留背景色彩。 */
+internal val InputFlowWell = Color(0x47000000)
+
+/** 白雾玻璃面板内输入框的白色细边。 */
+internal val InputMilkPanelRim = Color(0x8CFFFFFF)
+
 /** 平板侧栏选中行的填充：默认风格为前景色低透明度叠层（浅色加深、深色提亮），玻璃系取更亮的玻璃 / 白纱面，游戏画框取浅冷灰。 */
 val NavRailSelectedSurface: Color
     get() = when {

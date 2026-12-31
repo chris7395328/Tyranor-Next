@@ -1,5 +1,6 @@
 package com.tyranor.next.ui.game
 
+import androidx.compose.ui.text.input.ImeAction
 import com.tyranor.next.ui.common.DialogActionButtons
 import com.tyranor.next.ui.common.limitDialogActionsHeight
 import com.tyranor.next.ui.common.DialogActionButton
@@ -210,6 +211,7 @@ import com.tyranor.next.ui.common.AppRadioRow
 import com.tyranor.next.ui.common.AppBottomSheet
 import com.tyranor.next.ui.common.isTabletScreen
 import com.tyranor.next.ui.common.AppNavItem
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.AppSearchField
 import com.tyranor.next.ui.common.AppTopBar
 import com.tyranor.next.ui.common.NoIndication
@@ -2199,10 +2201,13 @@ internal fun CoverSearchDialog(
         Column(modifier) {
             // 二级沿用一级关键词，不再展示输入框
             ExpandVisibility(drillDown == null) {
-                AppSearchField(
-                    query = keyword,
-                    onQueryChange = { keyword = it },
-                    onSearch = { search() },
+                AppInputField(
+                    value = keyword,
+                    onValueChange = { keyword = it },
+                    onSubmit = { search() },
+                    imeAction = ImeAction.Search,
+                    leadingIcon = painterResource(R.drawable.ic_game_search),
+                    label = stringResource(R.string.common_search_content_description),
                     textStyle = MaterialTheme.typography.bodyMedium,
                     // 空关键词按键盘搜索被拒绝：水平抖一下
                     modifier = Modifier.shakeOnTrigger(searchRejects, amplitude = 6.dp),

@@ -138,31 +138,63 @@ Column(fillMaxSize)                                // 页面根
 
 ## 搜索/输入框统一规范
 
-全 App 的搜索过滤框与弹窗内单行文本输入框，必须统一使用公共组件
-`com.tyranor.next.ui.common.AppSearchField`（`app/src/main/java/com/tyranor/next/ui/common/AppSearchField.kt`）。
-**禁止**在页面内直接拼装 Miuix `SearchBar`/`InputField`，也**禁止**使用 Material 的
-`TextField`/`OutlinedTextField` 充当搜索框或弹窗输入框。
+两个组件按位置区分，不得混用：
 
-### 1. 组件形态（Miuix 风格，非展开内嵌式）
+| 位置 | 组件 |
+| --- | --- |
+| 页面内的搜索过滤框（含藏书阁检索台） | `com.tyranor.next.ui.common.AppSearchField` |
+| 弹窗与抽屉内的单行输入（含弹窗内的搜索） | `com.tyranor.next.ui.common.AppInputField` |
+
+**禁止**在页面内直接拼装 Miuix `SearchBar`/`InputField`，也**禁止**使用 Material 的
+`TextField`/`OutlinedTextField` 充当搜索框或输入框。
+
+### 1. 页面搜索框 `AppSearchField`（Miuix 风格，非展开内嵌式）
 
 - 组件内部固定为 `MiuixSettingsTheme + SearchBar` 模板，`expanded` 恒为
   `false`（内嵌式），不使用 Miuix 的展开式全屏搜索页形态。默认参数组合走 `InputField`；
   API 26/27 兼容、非恒等文本变换或显式键盘/IME/autofill 语义走组件内部
-  `EmbeddedSearchInputField`，页面不得自行复制该分支。
+  `EmbeddedSearchInputField`，页面不得自行复制该分支。翻开的书页内由组件自动切换为纸面样式。
+  兼容路径的底色与清空图标须与 Miuix `InputField` 取同一组 `MiuixTheme` 颜色，由 `MiuixSettingsTheme` 随外观实时计算，
+  否则两条路径切换时会变色。
 
 - 前导图标固定 **26dp**，内边距固定 `SearchBarDefaults.LeadingIconStartPadding /
   LeadingIconEndPadding`，`tint` 统一取 `MiuixTheme.colorScheme.primary`——以上均由组件
   内部处理，调用方不要传色值/尺寸，保证全局样式单点可改。
 
-### 2. 参数约定
+- 参数：`query` / `onQueryChange` 由调用方持有状态；`onSearch` 为键盘动作回调，即时过滤可不传；`leadingIcon` 默认
+  `ic_game_search`；`iconContentDescription` 是输入框的无障碍标签。
 
-- `query` / `onQueryChange`：必传，输入状态由调用方持有。
+| 场景 | 位置 |
+| --- | --- |
+| 游戏库过滤 | `GameScreen.kt`（顶栏下方） |
+| 藏书阁过滤 | `ShelfCatalog.kt`（检索台） |
+| 游戏档案过滤 | `GameDossierActivity.kt` |
+| krkr 在线补丁过滤 | `KrkrOnlinePatchActivity.kt`（列表首项，含书页内） |
 
-- `onSearch`：键盘 IME 动作回调。本地即时过滤场景可不传（默认空实现）；
-  需显式触发时传入（如网络请求、回车即保存）。
+### 2. 弹窗输入框 `AppInputField`
 
-- `imeAction`：键盘 IME 动作，默认 `ImeAction.Search`；普通搜索依赖默认值，用户名、URL、
-  密码及弹窗内其它非搜索身份输入显式传 `ImeAction.Done`。
+- 材质只在 `theme/InputFieldStyle.kt` 定义，按外观主题取值。底面为纯色加一条细边，不叠加内阴影、渐变或多层光晕。
+
+- 圆角用 `AppComponentShape`，最小高度 46dp，与弹窗按钮一致；书页内为 42dp。组件左右不带外边距，与同列条目等宽。
+
+- 前导图标固定 20dp，静止时用次要文字色，聚焦时过渡为主题色。样式均由组件内部处理，调用方不要传色值/尺寸。
+
+- 聚焦时一条 1.5dp 主题色光圈从图标一侧沿边缘点亮，失焦时收回；光圈画在轮廓以内，编辑区域不缩放。
+  占位文字右移 3dp 给光标让位，有内容时立即隐藏，清空后淡入。
+
+- 键盘弹出后又收起时自动取消聚焦，外观与键盘同步熄灭。点旁边的按钮不收键盘。这些由组件内部处理，调用方不要重复实现。
+
+- 翻开的书页内为纸面底线样式：4dp 圆角、宋体，聚焦时底线描成烫金色。
+
+参数约定：
+
+- `value` / `onValueChange`：必传，输入状态由调用方持有。
+
+- `leadingIcon` / `label`：必传。图标跟随字段语义，弹窗内的搜索用 `ic_game_search`，名称修改用 `ic_sheet_rename`，
+  禁止搜索图标滥用。`label` 是无障碍标签，空内容时同时作为占位文字。
+
+- `onSubmit`：键盘「完成」/「搜索」回调，即时过滤可不传。`imeAction` 默认 `ImeAction.Done`，弹窗内的搜索传
+  `ImeAction.Search`。
 
 - `autofillContentType`：Compose autofill 内容类型，默认 `null`。用户名与现有密码按身份分别传
   `ContentType.Username` / `ContentType.Password`；URL 等无对应语义的字段保持 `null`。
@@ -176,22 +208,17 @@ Column(fillMaxSize)                                // 页面根
   `autofillContentType = ContentType.Password`，内部按密码键盘/身份补充 `password()` 无障碍语义。
   当前 API 没有 `secureInput` 参数；不得引用不存在的参数。
 
-- `leadingIcon`：drawable 资源（`R.drawable.ic_*`）。搜索语义用默认 `ic_game_search`；
-  其他语义必须传对应图标（如名称修改用 `ic_sheet_rename`），禁止搜索图标滥用。
-
-- `iconContentDescription`：保留此参数名以兼容既有调用；实际同时作为输入框的无障碍 label，
-  文案跟随字段语义，并不只描述前导图标。
+- `isError`：仅当输入内容本身无效时传 `true`，光圈改用错误色并常亮；网络、写入等与内容无关的失败只显示文案，不标红。错误说明仍由调用方显示，抖动仍用 `shakeOnTrigger`。
 
 - `modifier`：仅用于布局微调（如外边距），宽度由组件内部 `fillMaxWidth` 保证。
 
-### 3. 现有调用点（新增场景照此对齐）
+现有调用点（新增场景照此对齐）：
 
-| 场景          | 位置                                 | 图标                | onSearch        |
-| ----------- | ---------------------------------- | ----------------- | --------------- |
-| 游戏库过滤       | `GameScreen.kt`（顶栏下方）              | `ic_game_search`  | 即时过滤，不传         |
+| 场景 | 位置 | 图标 | 键盘动作 |
+| --- | --- | --- | --- |
 | 封面搜索（五源统一） | `GameScreen.kt`（`CoverSearchDialog`） | `ic_game_search`  | `search()` 网络请求 |
+| 游戏档案绑定搜索 | `DossierLinkDialogs.kt`（`DossierSearch`） | `ic_game_search` | Search，即时过滤 |
 | 安卓游戏选择过滤 | `AndroidGameAddDialog.kt`（已安装应用列表） | `ic_game_search` | 即时过滤，不传 |
-| krkr 在线补丁过滤 | `KrkrOnlinePatchActivity.kt`（列表首项） | `ic_game_search`  | 即时过滤，不传         |
 | 名称修改        | `GameQuickActionsDialog.kt`（RenameGameDialog） | `ic_sheet_rename` | Done，内容有效即保存 |
 | WebDAV 地址/用户名/密码 | `WebDavSettingsActivity.kt` | 对应字段语义图标 | Done，显式 Uri/Text/Password 与身份 autofill |
 | 云端游戏标识 | `SaveVersionsPanel.kt`（身份编辑） | `ic_sheet_rename` | Done，内容有效即保存 |
@@ -201,6 +228,7 @@ Column(fillMaxSize)                                // 页面根
 | Bangumi 个人令牌粘贴 | `CredentialTokenDialog.kt` / `CoverScraperSettingsActivity.kt`（`BangumiTokenDialog`） | `ic_cover_source` | Done；Password 掩码 + Password 键盘与 autofill 身份 |
 | 图形倍率 | `GraphicsNodeParameters.kt` | `ic_graphics_parameters` | Done，Decimal 键盘 |
 | 输入目录 | `SettingsScreen.kt`（路径弹窗） | `ic_sheet_folder` | Done，内容有效即保存 |
+| 外置模块文本设置 | `RuntimeModuleSettingsScreen.kt` | `ic_sheet_rename` | Done；非负整数为 Number |
 | CatSystem2 封包密钥 | `Ocs2GameKeySettings.kt` | `ic_sheet_rename` | Done，内容有效即保存 |
 | 目录/方案名称/端口/自定义 URL | `SettingsScreen.kt`（通用文本弹窗）、`PerGameSettingsScreen.kt`（`OverrideText`）、`InputSettingsScreen.kt`、`AppSettingsActivity.kt` | 当前为 `ic_sheet_rename` | Done；URL 为 Uri，端口为 Number |
 

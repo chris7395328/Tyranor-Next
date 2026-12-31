@@ -75,7 +75,7 @@ import com.tyranor.next.core.status.isNextMoeWorkState
 import com.tyranor.next.core.status.vndbLabelsToUnset
 import com.tyranor.next.ui.common.AppAlertDialog
 import com.tyranor.next.ui.common.AppNavItem
-import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.appDialogSecondaryTextColor
 import com.tyranor.next.ui.common.dialogListHeight
 import com.tyranor.next.ui.common.formatPlaytimeMinutesCompact
@@ -1609,13 +1609,13 @@ internal fun SubjectBindDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 // 输入区内禁用全部点击/按压反馈（AGENTS.md 弹窗点击反馈统一规范）
                 CompositionLocalProvider(LocalIndication provides NoIndication) {
-                    AppSearchField(
-                        query = keyword,
-                        onQueryChange = { keyword = it },
-                        onSearch = { search() },
+                    AppInputField(
+                        value = keyword,
+                        onValueChange = { keyword = it },
+                        onSubmit = { search() },
                         imeAction = ImeAction.Search,
                         leadingIcon = painterResource(R.drawable.ic_game_search),
-                        iconContentDescription = stringResource(R.string.game_bind_subject_search),
+                        label = stringResource(R.string.game_bind_subject_search),
                         textStyle = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.shakeOnTrigger(searchRejects, amplitude = 6.dp),
                     )

@@ -69,16 +69,17 @@ object Ocs2LaunchFiles {
     }
 
     /** `:ocs2` 独立宿主进程是否仍在运行；用于避免覆盖另一个正在运行游戏的 launch.cfg。 */
-    fun isRunning(context: Context): Boolean {
-        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            ?: return false
+    internal fun isRunning(context: Context): Boolean? {
         val expected = context.packageName + ":ocs2"
         return try {
-            manager.runningAppProcesses.orEmpty().any {
+            val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            manager?.runningAppProcesses?.takeIf { it.isNotEmpty() }?.any {
                 it.processName == expected && it.uid == Process.myUid()
             }
-        } catch (_: Exception) {
-            false
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            null // 系统暂时无法提供进程列表，不代表旧宿主已经退出。
         }
     }
 

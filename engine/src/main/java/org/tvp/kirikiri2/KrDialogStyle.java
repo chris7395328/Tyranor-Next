@@ -1,5 +1,6 @@
 package org.tvp.kirikiri2;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
@@ -7,7 +8,10 @@ import android.content.DialogInterface;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.os.Build;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -31,13 +35,15 @@ public final class KrDialogStyle {
     // --- 尺寸常量（AGENTS.md） ---
     private static final float CARD_RADIUS_DP   = 20f;
     private static final float BUTTON_RADIUS_DP = 20f;
-    private static final float INPUT_RADIUS_DP  = 8f;
+    private static final float INPUT_RADIUS_DP  = 20f;
     private static final int   DIALOG_WIDTH_DP  = 280;
     private static final int   CONTENT_WIDTH_DP = 560;
     private static final int   BUTTON_HEIGHT_DP = 38;
     private static final int   BUTTON_TEXT_SP   = 13;
     private static final int   TITLE_TEXT_SP    = 16;
     private static final int   MESSAGE_TEXT_SP  = 12;
+    private static final int   INPUT_TEXT_SP    = 14;
+    private static final int   INPUT_FADE_MS    = 180;
 
     public interface Callback {
         /** @param which 0=positive, 1=neutral, 2=negative */
@@ -263,9 +269,48 @@ public final class KrDialogStyle {
         edit.setTextColor(colors.getText());
         edit.setHintTextColor(colors.getTextMuted());
         edit.setBackgroundTintList(null);
-        edit.setBackground(roundedRect(darken(colors.getCard(), 0.12f), dp(context, INPUT_RADIUS_DP)));
-        edit.setPadding(dp(context, 12), dp(context, 10), dp(context, 12), dp(context, 10));
+        tintSelection(edit, colors.getPrimary());
+        edit.setBackground(inputBackground(context, colors));
+        edit.setTextSize(INPUT_TEXT_SP);
+        edit.setMinHeight(dp(context, 42));
+        edit.setPadding(dp(context, 16), dp(context, 10), dp(context, 16), dp(context, 10));
         return edit;
+    }
+
+    /** 选区、光标与选择柄跟随主题色；API 29 以下没有光标与选择柄的公开接口，保留系统默认。 */
+    private static void tintSelection(EditText edit, int primary) {
+        edit.setHighlightColor((primary & 0x00FFFFFF) | 0x52000000);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        edit.setTextCursorDrawable(tinted(edit.getTextCursorDrawable(), primary));
+        edit.setTextSelectHandle(tinted(edit.getTextSelectHandle(), primary));
+        edit.setTextSelectHandleLeft(tinted(edit.getTextSelectHandleLeft(), primary));
+        edit.setTextSelectHandleRight(tinted(edit.getTextSelectHandleRight(), primary));
+    }
+
+    private static Drawable tinted(Drawable source, int color) {
+        if (source == null) return null;
+        Drawable copy = source.mutate();
+        copy.setTint(color);
+        return copy;
+    }
+
+    /** 输入框底面：静止为细边凹槽，聚焦时渐变为主题色描边，与应用内输入框一致。 */
+    private static Drawable inputBackground(Context context, EngineThemeColors.Palette colors) {
+        int fill = darken(colors.getCard(), 0.08f);
+        float radius = dp(context, INPUT_RADIUS_DP);
+        GradientDrawable rest = roundedRect(fill, radius);
+        rest.setStroke(dp(context, 1), (colors.getText() & 0x00FFFFFF) | 0x1F000000);
+        GradientDrawable focused = roundedRect(fill, radius);
+        focused.setStroke(dp(context, 1.5f), colors.getPrimary());
+        StateListDrawable states = new StateListDrawable();
+        // 系统关闭动画时直接切换
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            states.setEnterFadeDuration(INPUT_FADE_MS);
+            states.setExitFadeDuration(INPUT_FADE_MS);
+        }
+        states.addState(new int[]{android.R.attr.state_focused}, focused);
+        states.addState(new int[0], rest);
+        return states;
     }
 
     private static void addButtons(LinearLayout card, String[] buttonTexts, EngineThemeColors.Palette c, ButtonClickCallback callback) {

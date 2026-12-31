@@ -32,7 +32,7 @@ ui/settings/GraphicsChainMotion.kt
 OWNERS.update("ui/common/" + f + ".kt" for f in """
 AppAlertDialog AppNavItem AppScreen AppSidePanel ArrowPreference BannerEntryCard ControlMotion
 DialogMiuixSlider FeatureEntryCard MotionLinearProgressIndicator MotionSlider MotionSwitch
-NoPressFeedbackButtons OverlayDropdownPreference SlidingTabRow TabPagerState
+NoPressFeedbackButtons OverlayDropdownPreference SecureKeyboardLift SlidingTabRow TabPagerState
 TopBarIcon notice/NoticeHost
 """.split())
 OWNERS.update("ui/common/motion/" + f + ".kt" for f in """

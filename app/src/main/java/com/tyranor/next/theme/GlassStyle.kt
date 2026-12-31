@@ -725,8 +725,8 @@ fun Modifier.dialogPanelBorder(): Modifier =
 /** 流光玻璃发丝描边在左右两侧残留的透明度：几乎隐去，只在上下缘形成高光线。 */
 private const val FlowRimSideAlpha = 0.06f
 
-/** 把任意 Shape 的轮廓转为 Path，供游戏画框相框分支做裁剪绘制。 */
-private fun Outline.toFramePath(): Path = when (this) {
+/** 把任意 Shape 的轮廓转为 Path，供游戏画框相框分支与输入框做裁剪绘制。 */
+internal fun Outline.toFramePath(): Path = when (this) {
     is Outline.Rectangle -> Path().apply { addRect(rect) }
     is Outline.Rounded -> Path().apply { addRoundRect(roundRect) }
     is Outline.Generic -> path

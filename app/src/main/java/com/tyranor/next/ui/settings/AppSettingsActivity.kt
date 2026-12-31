@@ -61,7 +61,7 @@ import com.tyranor.next.ui.common.isSideRailRendered
 import com.tyranor.next.ui.common.isTabletScreen
 import com.tyranor.next.ui.common.BottomInsetSpacer
 import com.tyranor.next.ui.common.AppNavItem
-import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.DialogActionButton
 import com.tyranor.next.ui.common.DialogActionRole
 import com.tyranor.next.ui.common.NoIndication
@@ -954,17 +954,18 @@ private fun HomeWebCustomUrlDialog(
                 // 弹窗正文内的输入框禁用点击反馈（清空按钮走 LocalIndication）；
                 // 语义图标用「重命名/编辑」，不用默认搜索图标
                 CompositionLocalProvider(LocalIndication provides NoIndication) {
-                    AppSearchField(
-                        query = input,
+                    AppInputField(
+                        value = input,
                         // 输入无效：欠阻尼水平晃动后回到原位（只改放置图层，「普通」档不加）
                         modifier = Modifier.shakeOnTrigger(rejectCount.takeIf { it > 0 }),
-                        onQueryChange = {
+                        isError = invalid,
+                        onValueChange = {
                             input = it
                             invalid = false
                         },
-                        onSearch = confirm,
+                        onSubmit = confirm,
                         leadingIcon = painterResource(R.drawable.ic_sheet_rename),
-                        iconContentDescription = stringResource(R.string.settings_home_web_custom),
+                        label = stringResource(R.string.settings_home_web_custom),
                         imeAction = ImeAction.Done,
                         keyboardType = KeyboardType.Uri,
                         textStyle = MaterialTheme.typography.bodyMedium,

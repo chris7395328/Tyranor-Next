@@ -26,3 +26,27 @@ internal fun rememberControlEnabledProgress(enabled: Boolean): State<Float> {
     LaunchedEffect(enabled) { progress.animateTo(target, MotionTokens.fadeIn(0.001f)) }
     return progress.asState()
 }
+
+/** 输入框聚焦光圈与图标上色的进度：点亮用内容弹簧，收回更快。 */
+@Composable
+internal fun rememberInputFocusProgress(active: Boolean): State<Float> {
+    val target = if (active) 1f else 0f
+    val progress = remember { Animatable(target) }
+    LaunchedEffect(active) {
+        progress.animateTo(target, if (active) MotionTokens.content(0.001f) else MotionTokens.contentExit(0.001f))
+    }
+    return progress.asState()
+}
+
+/**
+ * 占位文字的透明度：有内容时立即隐藏，避免与刚输入的字重叠；清空后淡入。
+ * 首次组合直接显示。
+ */
+@Composable
+internal fun rememberInputPlaceholderAlpha(empty: Boolean): () -> Float {
+    val alpha = remember { Animatable(if (empty) 1f else 0f) }
+    LaunchedEffect(empty) {
+        if (empty) alpha.animateTo(1f, MotionTokens.fadeIn(0.001f)) else alpha.snapTo(0f)
+    }
+    return { if (empty) alpha.value else 0f }
+}

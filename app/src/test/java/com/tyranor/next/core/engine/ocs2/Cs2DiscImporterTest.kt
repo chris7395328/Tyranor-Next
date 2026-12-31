@@ -26,6 +26,89 @@ class Cs2DiscImporterTest {
     private fun outputNames() = folder.root.list()!!.filterNot { it.endsWith(".iso") || it.endsWith(".mdf") }
 
     @Test
+    fun sameNamedImageContainerUsesStableSiblingWithoutOverwriting() {
+        val source = folder.newFolder("初恋 テスト", "Disc1")
+        val bytes = catSystem2().build()
+        val image = source.resolve("game.iso").withBytes(bytes)
+        val result = Cs2DiscImporter.import(image, folder.root)
+        assertEquals("初恋 テスト (CatSystem2)", result.folderName)
+        val game = folder.root.resolve(result.folderName!!)
+        assertEquals(EngineType.CATSYSTEM2, EngineScanner.detectEngine(game).engine)
+        assertArrayEquals(bytes, image.readBytes())
+        assertEquals(Cs2DiscError.TARGET_EXISTS, Cs2DiscImporter.import(image, folder.root).error)
+    }
+
+    @Test
+    fun alreadyExtractedFolderContainingItsImageStillBlocksImport() {
+        val source = folder.newFolder("初恋 テスト")
+        source.resolve("CONFIG").mkdir()
+        source.resolve("CONFIG/STARTUP.XML").createNewFile()
+        val image = source.resolve("game.iso").withBytes(catSystem2().build())
+        assertEquals(Cs2DiscError.TARGET_EXISTS, Cs2DiscImporter.import(image, folder.root).error)
+    }
+
+    @Test
+    fun extractsUdfMediaAndRejectsIncompleteOrUnallocatedData() {
+        val bytes = testUdfImage()
+        val image = folder.newFile("udf.mdf").withBytes(bytes)
+        val result = Cs2DiscImporter.import(image, folder.root)
+        assertEquals(Cs2FwpRequirement.PASSWORD_AND_DLL, result.fwpRequirement)
+        val game = folder.root.resolve("udf")
+        assertArrayEquals(ByteArray(2050).apply { this[2049] = 42 }, game.resolve("scene.int.FWP").readBytes())
+        assertTrue(game.resolve("画像.int").isFile)
+        assertEquals(EngineType.CATSYSTEM2, EngineScanner.detectEngine(game).engine)
+        val truncated = folder.newFile("short.iso").withBytes(bytes.copyOf(259 * TestDiscImage.SECTOR))
+        val invalid = folder.newFile("invalid.iso").withBytes(testUdfImage(invalidReference = true))
+        for (bad in listOf(truncated, invalid)) {
+            assertEquals(Cs2DiscError.CORRUPTED, Cs2DiscImporter.import(bad, folder.root).error)
+        }
+    }
+
+    @Test
+    fun extractsFrontWingMediaAndFindsLibraryAtDiscRoot() {
+        val media = ByteArray(4000) { 7 }
+        val library = byteArrayOf(1, 2, 3)
+        val disc = TestDiscImage().file("setup/config/startup.xml", byteArrayOf(1))
+            .file("setup/a.INT.FWP", media).file("setup/b.int.fwp", media)
+            .file("FWINSTPS.DLL", library)
+        val image = folder.newFile("FrontWing.iso").withBytes(disc.build())
+        assertTrue(EngineScanner.romGamesForFile(arrayOf(image), null).isEmpty())
+        val outcome = Cs2DiscImporter.import(image, folder.root)
+        assertEquals(Cs2FwpRequirement.PASSWORD, outcome.fwpRequirement)
+        val game = folder.root.resolve("FrontWing")
+        assertArrayEquals(media, game.resolve("a.INT.FWP").readBytes())
+        assertArrayEquals(library, game.resolve("fwinstps.dll").readBytes())
+        assertEquals(EngineType.CATSYSTEM2, EngineScanner.detectEngine(game).engine)
+    }
+
+    @Test
+    fun mixedMediaReportsMissingDllAndInstalledArchiveTakesPriority() {
+        val disc = TestDiscImage().file("config/startup.xml", byteArrayOf(1))
+            .file("a.int", kif(12)).file("b.int.FWP", ByteArray(8))
+        val image = folder.newFile("mixed.mdf").withBytes(disc.buildRaw(2352, 16))
+        val result = Cs2DiscImporter.import(image, folder.root)
+        assertEquals(Cs2FwpRequirement.PASSWORD_AND_DLL, result.fwpRequirement)
+        assertEquals(EngineType.CATSYSTEM2, EngineScanner.detectEngine(folder.root.resolve("mixed")).engine)
+        val installed = folder.newFile("installed.iso").withBytes(disc.file("B.INT", kif(20)).build())
+        assertEquals(Cs2DiscOutcome("installed.iso", "installed"), Cs2DiscImporter.import(installed, folder.root))
+        val game = folder.root.resolve("installed")
+        assertTrue(game.resolve("b.int.FWP").isFile)
+        assertEquals(EngineType.CATSYSTEM2, EngineScanner.detectEngine(game).engine)
+    }
+
+    @Test
+    fun duplicateArchiveDoesNotInflateDiscCountAndPspKeepsItsSystemId() {
+        val disc = TestDiscImage().file("config/startup.xml", byteArrayOf(1))
+            .file("scene.int", kif(20)).file("SCENE.INT.FWP", ByteArray(10))
+        assertFalse(Cs2DiscImporter.isCatSystem2Image(folder.newFile("single.iso").withBytes(disc.build())))
+        val psp = TestDiscImage(systemId = "PSP GAME").file("config/startup.xml", byteArrayOf(1))
+            .file("scene.int.FWP", ByteArray(10)).file("bgm.int.FWP", ByteArray(10))
+        val image = folder.newFile("psp.iso").withBytes(psp.build())
+        assertFalse(Cs2DiscImporter.isCatSystem2Image(image))
+        assertEquals(Cs2DiscError.NOT_CATSYSTEM2, Cs2DiscImporter.import(image, folder.root).error)
+    }
+
+    @Test
     fun extractsGameRootFromSubdirectoryAndScannerRecognizesIt() {
         val image = folder.newFile("GAME.iso").withBytes(catSystem2().build())
 

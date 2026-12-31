@@ -435,6 +435,14 @@ class Ocs2Activity : NativeActivity() {
 
     override fun onDestroy() {
         destroyed = true
+        // 划掉任务时 NativeActivity 可能一直等待原生线程。仅在已开始销毁的独立宿主内兜底，
+        // 切到后台或锁屏不启动计时。正常路径仍由 finally 立即结束本进程。
+        if (isFinishing && !normalExit && startupAllowed && !loaderFailed) {
+            kotlin.concurrent.thread(name = "Ocs2Exit", isDaemon = true) {
+                Thread.sleep(2_000)
+                Process.killProcess(Process.myPid())
+            }
+        }
         try {
             abandonAudioFocus()
             dismissDialogs()

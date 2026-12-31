@@ -61,7 +61,7 @@ import com.tyranor.next.theme.TextColor
 import com.tyranor.next.theme.glassBorder
 import com.tyranor.next.ui.common.AppAlertDialog
 import com.tyranor.next.ui.common.AppNavItem
-import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.AppSectionCard
 import com.tyranor.next.ui.common.AppSectionNote
 import com.tyranor.next.ui.common.AppSecondaryTopBar
@@ -564,14 +564,17 @@ private fun RuntimeModuleSettingsView(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item.description?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                    AppSearchField(
-                        query = editText,
-                        onQueryChange = { editText = it; inputError = false },
+                    AppInputField(
+                        value = editText,
+                        onValueChange = { editText = it; inputError = false },
+                        leadingIcon = painterResource(R.drawable.ic_sheet_rename),
+                        label = item.title,
+                        isError = inputError,
                         imeAction = ImeAction.Done,
                         keyboardType = if (item.type == RuntimeModuleSettingItemSpec.Type.INTEGER && (item.min ?: 0) >= 0) {
                             KeyboardType.Number
                         } else KeyboardType.Text,
-                        onSearch = { },
+                        onSubmit = { },
                     )
                     if (inputError) Text(stringResource(R.string.runtime_settings_input_invalid), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                 }

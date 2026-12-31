@@ -17,7 +17,7 @@ import com.tyranor.next.core.settings.GraphicsScaleMode
 import com.tyranor.next.core.settings.GraphicsSettingsCodec
 import com.tyranor.next.theme.MiuixSettingsTheme
 import com.tyranor.next.ui.common.AppAlertDialog
-import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.DialogActionButton
 import com.tyranor.next.ui.common.DialogActionRole
 import com.tyranor.next.ui.common.DialogMiuixSlider
@@ -154,17 +154,21 @@ internal fun GraphicsNodeParameters(node: GraphicsNode, onDismiss: () -> Unit, o
 private fun ScaleParameter(title: String, value: String, onChange: (String) -> Unit) {
     // 校验失败抖一下：按「完成」时值无效，或输入已不可能变成有效倍率（超出上限 / 非有限数）
     var shake by remember { mutableIntStateOf(0) }
+    // 当前内容按「完成」被拒绝过；内容一变（含加减按钮）即重置
+    var rejected by remember(value) { mutableStateOf(false) }
     val parsed = value.trim().replace(',', '.').toDoubleOrNull()
     val hopeless = parsed != null && (!parsed.isFinite() || parsed > 4.0)
     LaunchedEffect(hopeless) { if (hopeless) shake++ }
     Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        AppSearchField(query = value, onQueryChange = onChange, modifier = Modifier.weight(1f).shakeOnTrigger(shake),
-            onSearch = { if (validScale(value) == null) shake++ },
+        AppInputField(value = value, onValueChange = onChange, modifier = Modifier.weight(1f).padding(start = 16.dp).shakeOnTrigger(shake),
+            // 输入到一半的「0」「0.」不算错，按「完成」被拒绝后才标红
+            isError = hopeless || rejected,
+            onSubmit = { if (validScale(value) == null) { rejected = true; shake++ } },
             imeAction = androidx.compose.ui.text.input.ImeAction.Done,
             keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
             leadingIcon = androidx.compose.ui.res.painterResource(R.drawable.ic_graphics_parameters),
-            iconContentDescription = title, textStyle = MaterialTheme.typography.bodyMedium)
+            label = title, textStyle = MaterialTheme.typography.bodyMedium)
         NoRippleTextButton(
             text = stringResource(R.string.graphics_filter_decrease),
             enabled = (validScale(value) ?: 1.0) > 0.25,

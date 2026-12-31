@@ -23,7 +23,7 @@ internal class DiscEntry(
 }
 
 /**
- * 只读的 ISO 9660 / Joliet 光盘镜像。
+ * 只读的 ISO 9660 / Joliet / UDF 1.02 光盘镜像。
  *
  * ISO 与 MDF 只是扩展名不同，扇区布局按卷描述符的实际位置判断，不依赖 MDS / CCD 等描述文件：
  * DVD 镜像是 2048 字节纯数据扇区，CD 镜像可能是 2352 字节原始扇区，或再附 96 字节子通道。
@@ -42,6 +42,7 @@ internal class DiscImage private constructor(
     }
 
     private val sectorCount = (file.length() - layout.dataOffset + layout.stride - SECTOR) / layout.stride
+    private var udf: UdfVolume? = null
     private var joliet = false
     private var probedSectors = 0L
 
@@ -75,6 +76,7 @@ internal class DiscImage private constructor(
     fun list(directory: DiscEntry): List<DiscEntry> {
         require(directory.isDirectory)
         if (directory.size > MAX_DIRECTORY_BYTES) throw DiscImageCorruptException("directory too large")
+        udf?.let { return it.list(directory) }
         val entries = ArrayList<DiscEntry>()
         var pendingExtents = ArrayList<DiscEntry.Extent>()
         var pendingId = ByteArray(0)
@@ -138,6 +140,18 @@ internal class DiscImage private constructor(
     private fun chargeProbe(sectors: Int) {
         probedSectors += sectors
         if (probedSectors > MAX_PROBED_SECTORS) throw DiscImageCorruptException("too much data probed")
+    }
+
+    private fun readUdfVolume() {
+        val volume = UdfVolume(
+            readBlock = {
+                chargeProbe(1)
+                readSector(it)
+            },
+            readDirectory = { readHead(it, it.size.toInt()) },
+        )
+        root = volume.root()
+        udf = volume
     }
 
     fun readHead(entry: DiscEntry, limit: Int): ByteArray {
@@ -216,16 +230,21 @@ internal class DiscImage private constructor(
         private val MAGIC = "CD001".toByteArray(Charsets.US_ASCII)
         private val CP932: Charset = Charset.forName("windows-31j")
 
-        /** 打开镜像；没有 ISO 9660 主卷时返回 null。 */
+        /** 打开镜像；优先使用原有 ISO 9660 路径，纯 UDF 盘按卷识别序列探测。 */
         fun open(source: File): DiscImage? {
             val file = RandomAccessFile(source, "r")
             try {
                 val layout = Layout.entries.firstOrNull { hasPrimaryVolume(file, it) }
-                if (layout == null) {
-                    file.close()
-                    return null
+                if (layout != null) return DiscImage(file, layout).apply { readVolume() }
+                if (file.length() >= 257L * SECTOR) {
+                    val image = DiscImage(file, Layout.COOKED)
+                    fun identifier(sector: Long) = String(image.readSector(sector), 1, 5, Charsets.US_ASCII)
+                    if (identifier(16) == "BEA01" && identifier(17) == "NSR02" && identifier(18) == "TEA01") {
+                        return image.apply { readUdfVolume() }
+                    }
                 }
-                return DiscImage(file, layout).apply { readVolume() }
+                file.close()
+                return null
             } catch (error: Throwable) {
                 file.close()
                 throw error

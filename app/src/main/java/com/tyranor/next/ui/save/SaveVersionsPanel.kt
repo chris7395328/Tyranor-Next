@@ -47,7 +47,7 @@ import com.tyranor.next.theme.glassBorder
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import com.tyranor.next.ui.common.AppAlertDialog
 import com.tyranor.next.ui.common.AppNavItem
-import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.NoIndication
 import com.tyranor.next.ui.common.motion.BlurCrossfade
 import com.tyranor.next.ui.common.motion.ExpandVisibility
@@ -118,6 +118,8 @@ private fun SaveCloudVersionsPanel(
     var loading by remember(game.uri) { mutableStateOf(true) }
     var loadError by remember(game.uri) { mutableStateOf<String?>(null) }
     var taskError by remember(game.uri) { mutableStateOf<String?>(null) }
+    // 失败原因是标识内容本身；写入失败等不应把输入框标红
+    var taskInputInvalid by remember(game.uri) { mutableStateOf(false) }
     var taskInfo by remember(game.uri) { mutableStateOf<String?>(null) }
     var pendingVersion by remember(game.uri) { mutableStateOf<SaveVersion?>(null) }
     var discardPrevious by remember(game.uri) { mutableStateOf(false) }
@@ -164,7 +166,10 @@ private fun SaveCloudVersionsPanel(
                     else -> saveOperationFailedMessage
                 }
                 if (WebDavSettingsStore.isEnabled(context)) {
-                    withContext(Dispatchers.Main) { taskError = message }
+                    withContext(Dispatchers.Main) {
+                        taskInputInvalid = (failure as? SaveSyncException)?.code == SaveSyncError.INVALID_CONFIG
+                        taskError = message
+                    }
                 }
                 null
             }
@@ -452,20 +457,21 @@ private fun SaveCloudVersionsPanel(
             )
             // 保存被拒绝（校验 / 写入失败）时左右抖一下
             CompositionLocalProvider(LocalIndication provides NoIndication) {
-                AppSearchField(
+                AppInputField(
                     modifier = Modifier.shakeOnTrigger(taskError),
-                    query = editedIdentity.orEmpty(),
-                    onQueryChange = {
+                    isError = taskError != null && taskInputInvalid,
+                    value = editedIdentity.orEmpty(),
+                    onValueChange = {
                         if (!taskRunning) {
                             editedIdentity = it
                             taskError = null
                             taskInfo = null
                         }
                     },
-                    onSearch = { saveIdentity() },
+                    onSubmit = { saveIdentity() },
                     imeAction = ImeAction.Done,
                     leadingIcon = painterResource(R.drawable.ic_sheet_rename),
-                    iconContentDescription = stringResource(R.string.save_sync_identity),
+                    label = stringResource(R.string.save_sync_identity),
                     textStyle = MaterialTheme.typography.bodyMedium,
                 )
             }

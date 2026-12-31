@@ -1,5 +1,7 @@
 package com.tyranor.next.ui.game
 
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.ImeAction
 import com.tyranor.next.ui.common.DialogActionButton
 import com.tyranor.next.ui.common.DialogActionRole
 import com.tyranor.next.ui.common.motion.listItemMotion
@@ -47,7 +49,7 @@ import com.tyranor.next.theme.AppComponentShape
 import com.tyranor.next.theme.DialogItemSurface
 import com.tyranor.next.theme.MiuixSettingsTheme
 import com.tyranor.next.ui.common.AppAlertDialog
-import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.NoRippleTextButton
 import com.tyranor.next.ui.common.NoIndication
 import com.tyranor.next.ui.common.motion.BlurCrossfade
@@ -141,9 +143,12 @@ internal fun AndroidGameAddDialog(
             ) {
                 // 弹窗正文内的输入框禁用点击反馈（清空按钮走 LocalIndication）
                 CompositionLocalProvider(LocalIndication provides NoIndication) {
-                    AppSearchField(
-                        query = query,
-                        onQueryChange = { query = it },
+                    AppInputField(
+                        value = query,
+                        onValueChange = { query = it },
+                        imeAction = ImeAction.Search,
+                        leadingIcon = painterResource(R.drawable.ic_game_search),
+                        label = stringResource(R.string.common_search_content_description),
                         textStyle = MaterialTheme.typography.bodyMedium,
                     )
                 }

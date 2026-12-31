@@ -149,7 +149,7 @@ import com.tyranor.next.theme.SecondaryTextColor
 import com.tyranor.next.ui.common.AppAlertDialog
 import com.tyranor.next.ui.common.AppNavItem
 import com.tyranor.next.ui.common.AppScreenActivity
-import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.AppSecondaryTopBar
 import com.tyranor.next.ui.common.ArrowPreference
 import com.tyranor.next.ui.common.NoIndication
@@ -1562,7 +1562,7 @@ private fun SignCard(
     }
 }
 
-/** 署名与印文共用的统一单行输入弹窗，遵循全 App `AppAlertDialog` + `AppSearchField` 规范。 */
+/** 署名与印文共用的统一单行输入弹窗，遵循全 App `AppAlertDialog` + `AppInputField` 规范。 */
 @Composable
 private fun ShareTextEditDialog(
     field: ShareTextField,
@@ -1591,16 +1591,16 @@ private fun ShareTextEditDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 CompositionLocalProvider(LocalIndication provides NoIndication) {
-                    AppSearchField(
-                        query = draft,
-                        onQueryChange = { raw ->
+                    AppInputField(
+                        value = draft,
+                        onValueChange = { raw ->
                             onDraftChange(
                                 (if (isSignature) raw else raw.filterNot(Char::isWhitespace)).takeCodePoints(maxLength),
                             )
                         },
-                        onSearch = onConfirm,
+                        onSubmit = onConfirm,
                         leadingIcon = painterResource(R.drawable.ic_sheet_rename),
-                        iconContentDescription = title,
+                        label = title,
                         textStyle = MaterialTheme.typography.bodyMedium,
                         imeAction = ImeAction.Done,
                     )

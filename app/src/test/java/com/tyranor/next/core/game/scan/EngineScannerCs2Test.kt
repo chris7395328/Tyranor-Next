@@ -16,6 +16,22 @@ class EngineScannerCs2Test {
     val temporaryFolder = TemporaryFolder()
 
     @Test
+    fun countsFrontWingMediaOncePerInstalledArchive() {
+        val dir = temporaryFolder.newFolder("FrontWing")
+        dir.resolve("config").apply { mkdirs() }.resolve("startup.xml").writeText("<startup/>")
+        dir.resolve("scene.int.FWP").createNewFile()
+        dir.resolve("scene.int").createNewFile()
+        assertEquals(EngineType.UNKNOWN, EngineScanner.detectEngine(dir).engine)
+        val nested = dir.resolve("data").apply { mkdirs() }.resolve("scene.int")
+        nested.createNewFile()
+        assertEquals(EngineType.CATSYSTEM2, EngineScanner.detectEngine(dir).engine)
+        nested.delete()
+        dir.resolve("scene.int").delete()
+        dir.resolve("BGM.INT.fwp").createNewFile()
+        assertEquals(EngineType.CATSYSTEM2, EngineScanner.detectEngine(dir).engine)
+    }
+
+    @Test
     fun detectsCs2FromStartupXmlAndResourceFormats() {
         val dir = temporaryFolder.newFolder("CS2 Game")
         val config = dir.resolve("config").apply { mkdirs() }

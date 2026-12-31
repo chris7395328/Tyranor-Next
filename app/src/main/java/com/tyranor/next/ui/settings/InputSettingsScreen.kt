@@ -55,7 +55,7 @@ import com.tyranor.next.theme.AppItemShape
 import com.tyranor.next.theme.AppItemCornerRadius
 import com.tyranor.next.ui.common.AppAlertDialog
 import com.tyranor.next.ui.common.AppScreenActivity
-import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.AppSecondaryTopBar
 import com.tyranor.next.ui.common.BottomInsetSpacer
 import com.tyranor.next.ui.common.DialogActionButton
@@ -678,7 +678,7 @@ internal fun profileDisplayName(profile: InputRemapRepository.ProfileSummary): S
     else -> profile.name
 }
 
-/** 方案名输入弹窗（统一 AppSearchField + 弹窗按钮行 + titleMedium 标题样式）。 */
+/** 方案名输入弹窗（统一 AppInputField + 弹窗按钮行 + titleMedium 标题样式）。 */
 @Composable
 private fun ProfileNameDialog(
     title: String,
@@ -688,7 +688,7 @@ private fun ProfileNameDialog(
 ) {
     var value by rememberSaveable(initial) { mutableStateOf(initial) }
     // 弹窗在独立窗口里组合，拿不到调用点的 MiuixSettingsTheme 作用域：不包一层的话
-    // AppSearchField/SwitchPreference 这类 Miuix 组件会落到库默认浅色板
+    // SwitchPreference 这类 Miuix 组件会落到库默认浅色板
     MiuixSettingsTheme {
         AppAlertDialog(
         onDismissRequest = onDismiss,
@@ -698,12 +698,12 @@ private fun ProfileNameDialog(
             CompositionLocalProvider(LocalIndication provides NoIndication) {
                 Column {
                     // 与其他命名弹窗（RenameGameDialog）对齐：语义图标 + 正文字号
-                    AppSearchField(
-                        query = value,
-                        onQueryChange = { value = it },
-                        onSearch = { onConfirm(value) },
+                    AppInputField(
+                        value = value,
+                        onValueChange = { value = it },
+                        onSubmit = { onConfirm(value) },
                         leadingIcon = painterResource(R.drawable.ic_sheet_rename),
-                        iconContentDescription = title,
+                        label = title,
                         imeAction = ImeAction.Done,
                         textStyle = MaterialTheme.typography.bodyMedium,
                     )

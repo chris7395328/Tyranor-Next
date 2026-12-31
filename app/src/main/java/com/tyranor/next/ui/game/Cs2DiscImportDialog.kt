@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import com.tyranor.next.R
 import com.tyranor.next.core.engine.ocs2.Cs2DiscError
 import com.tyranor.next.core.engine.ocs2.Cs2DiscOutcome
+import com.tyranor.next.core.engine.ocs2.Cs2FwpRequirement
 import com.tyranor.next.core.game.storage.AllFilesAccess
 import com.tyranor.next.theme.MiuixSettingsTheme
 import com.tyranor.next.ui.common.AppAlertDialog
@@ -125,6 +126,10 @@ private fun OutcomeText(outcome: Cs2DiscOutcome) {
             style = MaterialTheme.typography.bodyMedium,
             color = if (error == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
         )
+        if (outcome.fwpRequirement == Cs2FwpRequirement.PASSWORD_AND_DLL) {
+            BodyText(stringResource(R.string.cs2_disc_fwp_missing_dll))
+        }
+        if (outcome.fwpRequirement != null) BodyText(stringResource(R.string.cs2_disc_fwp_password))
     }
 }
 

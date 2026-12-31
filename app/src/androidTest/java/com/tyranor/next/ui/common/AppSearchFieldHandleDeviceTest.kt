@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.test.platform.app.InstrumentationRegistry
+import com.tyranor.next.R
 import com.tyranor.next.theme.TyranorNextTheme
 import com.tyranor.next.ui.common.motion.MotionMode
 import com.tyranor.next.ui.common.motion.syncDialogWindow
@@ -61,7 +63,9 @@ class AppSearchFieldHandleDeviceTest {
 
     @Test fun enhancedEmbeddedInputKeepsItsHandlesWhileFocused() = checkHandles(true, true)
 
-    private fun checkHandles(enhanced: Boolean, embedded: Boolean) {
+    @Test fun dialogInputFieldKeepsItsHandlesWhileFocused() = checkHandles(true, embedded = false, dialogInput = true)
+
+    private fun checkHandles(enhanced: Boolean, embedded: Boolean, dialogInput: Boolean = false) {
         MotionDeviceAcceptance.require(enhanced = null)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val originalMode = compose.runOnIdle { MotionMode.enhanced }
@@ -69,7 +73,7 @@ class AppSearchFieldHandleDeviceTest {
         val mounted = mutableStateOf(true)
         val query = mutableStateOf(TEXT)
         val window = AtomicReference<Window?>()
-        val case = "${if (enhanced) "enhanced" else "ordinary"}-${if (embedded) "embedded" else "default"}"
+        val case = "${if (enhanced) "enhanced" else "ordinary"}-${if (dialogInput) "dialog-input" else if (embedded) "embedded" else "default"}"
         val context = instrumentation.targetContext
         val evidence = File(context.externalCacheDir ?: context.cacheDir,
             "search-field-handles/$case-${SystemClock.uptimeMillis()}")
@@ -166,15 +170,26 @@ class AppSearchFieldHandleDeviceTest {
                             val currentWindow = syncDialogWindow { 1f }
                             SideEffect { window.set(currentWindow) }
                             Box(Modifier.fillMaxSize().background(Color.White)) {
-                                AppSearchField(
-                                    query = query.value,
-                                    onQueryChange = { query.value = it },
-                                    imeAction = if (embedded) ImeAction.Done else ImeAction.Search,
-                                    iconContentDescription = "Search handle regression input",
-                                    modifier = Modifier.align(Alignment.TopCenter)
-                                        .windowInsetsPadding(WindowInsets.safeDrawing)
-                                        .padding(24.dp).widthIn(max = 420.dp).fillMaxWidth(),
-                                )
+                                val fieldModifier = Modifier.align(Alignment.TopCenter)
+                                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                                    .padding(24.dp).widthIn(max = 420.dp).fillMaxWidth()
+                                if (dialogInput) {
+                                    AppInputField(
+                                        value = query.value,
+                                        onValueChange = { query.value = it },
+                                        leadingIcon = painterResource(R.drawable.ic_sheet_rename),
+                                        label = "Dialog input handle regression input",
+                                        modifier = fieldModifier,
+                                    )
+                                } else {
+                                    AppSearchField(
+                                        query = query.value,
+                                        onQueryChange = { query.value = it },
+                                        imeAction = if (embedded) ImeAction.Done else ImeAction.Search,
+                                        iconContentDescription = "Search handle regression input",
+                                        modifier = fieldModifier,
+                                    )
+                                }
                             }
                         }
                     }

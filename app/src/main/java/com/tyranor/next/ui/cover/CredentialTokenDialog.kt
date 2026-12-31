@@ -44,7 +44,7 @@ import com.tyranor.next.core.i18n.AppLocaleController
 import com.tyranor.next.theme.AppComponentShape
 import com.tyranor.next.theme.SecondaryTextColor
 import com.tyranor.next.ui.common.AppAlertDialog
-import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.NoIndication
 import com.tyranor.next.ui.common.motion.BlurCrossfade
 import com.tyranor.next.ui.common.motion.ExpandVisibility
@@ -183,16 +183,16 @@ internal fun CredentialTokenDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        AppSearchField(
-                            query = token,
-                            onQueryChange = {
+                        AppInputField(
+                            value = token,
+                            onValueChange = {
                                 userEdited = true
                                 token = it
                             },
-                            onSearch = { confirm() },
+                            onSubmit = { confirm() },
                             imeAction = ImeAction.Done,
                             leadingIcon = painterResource(R.drawable.ic_cover_source),
-                            iconContentDescription = title,
+                            label = title,
                             textStyle = MaterialTheme.typography.bodyMedium,
                             // 凭据字段：掩码 + 密码键盘 + Password autofill 身份（两弹窗同约定）
                             visualTransformation = if (tokenVisible) {

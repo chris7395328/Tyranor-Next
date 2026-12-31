@@ -4,8 +4,17 @@
 
 - 回退此前自研的 `krkrwgpu3` Hxv4/插件兼容、`KirikiriAdapter` `.cf`/Steam 语言透传、`KrSafMirror` `SteamConfig.ini` 镜像项以及 `SettingsScreen`/`PerGameSettingsScreen` 补丁选项显示改动，恢复上游 `Tyranor-Next` 启动与设置行为；`chris7395328/krkrwgpu3-android` 运行库改为基于上游主线 `bfe8c92` 合并 `SIRENA-Core/krkrwgpu3-android#5`（`cxdec`/Hxv4 运行时解密与兼容插件），保留 `json.dll`（`7426327`）、旧存档/AutoPath（`ea6112b`）、`TextRender` 多字节转义（`6258c7a`）、同级归档虚拟目录解析（`417d95b`）与 `motionplayer` 点击修复（`bfe8c92`）。
 - 调整 fork 发布工作流（`chris7395328/krkrwgpu3-android` 的 `fork-native-release.yml` 与本仓库 `hxv4-release.yml`）：每次构建覆盖旧 Release 并清理历史 Release 与旧标签，仅保留最新单一发布。
-
 - 将 krkrwgpu3 运行库的构建期拉取与应用内更新源切换为优先使用 `chris7395328/krkrwgpu3-android`；仅当该 fork 尚未发布正式 Release 时回退至上游 `SIRENA-Core/krkrwgpu3-android`，保持 `runtime.properties` 两键契约与失败关闭语义不变。
+
+- 修复 CatSystem2 镜像所在子目录与游戏同名时误报已提取的问题。
+
+- 修复从最近任务划掉 CatSystem2 游戏后立即重开时，旧宿主尚未退出导致误报游戏仍在运行的问题。
+
+- 重新设计弹窗与抽屉内的输入框：底色、描边和圆角跟随六种外观主题与应用圆角，宽度与同列条目、按钮对齐；新增占位文字、聚焦光圈和错误色提示。翻开的书页内保留纸面底线样式，内置播放器弹窗的输入框同步调整。页面内的搜索框保持原样。
+- 修复密码框弹出系统安全键盘时，键盘先盖住弹窗、弹窗随后才抬起的问题。
+- 「添加 CatSystem2 镜像」更换入口图标，支持提取 FrontWing `.int.FWP` 和单物理分区的 UDF 1.02 安装盘。提取后提示启动密码和缺失的 `fwinstps.dll`，修复部分游戏提取后无法识别、原 ISO 被误加入 PSP 游戏库的问题。
+- 修复收起键盘时弹窗瞬间落到屏幕底部的问题，现在随键盘一起平滑下落。
+- CatSystem2 单游戏「封包密钥」新增 FrontWing 启动密码，可单独保存或与原有密钥一起使用。游戏文件夹扫描支持 `.int.FWP`，同名 `.int` 不重复计分。
 
 - 修复 CatSystem2 内核改用 `vX.Y.Z` 标签后无法获取更新和构建内置运行库的问题。此前下载的内核仍可使用。
 

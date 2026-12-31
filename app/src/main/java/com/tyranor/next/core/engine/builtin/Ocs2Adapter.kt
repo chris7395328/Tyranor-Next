@@ -9,6 +9,7 @@ import com.tyranor.next.core.game.launch.LaunchResult
 import com.tyranor.next.core.game.launch.Ocs2LaunchFiles
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.settings.ResolvedEngineSettings
+import kotlinx.coroutines.delay
 import java.io.File
 
 /**
@@ -33,12 +34,12 @@ internal val ocs2Adapter = FixedHostAdapter(
     intent
 }
 
-private fun prepareOcs2Launch(
+private suspend fun prepareOcs2Launch(
     context: Context,
     game: ScanGame,
     path: String,
 ): BuiltinPrepareResult {
-    if (Ocs2LaunchFiles.isRunning(context)) {
+    if (!awaitOcs2Exit({ Ocs2LaunchFiles.isRunning(context) })) {
         return BuiltinPrepareResult(failure = LaunchResult.Failure.Ocs2AlreadyRunning)
     }
     val gameDirectory = File(path)
@@ -52,4 +53,16 @@ private fun prepareOcs2Launch(
         rootUri = game.uri,
     ) ?: return BuiltinPrepareResult(failure = LaunchResult.Failure.Ocs2LaunchConfigUnavailable)
     return BuiltinPrepareResult(dispatchToken = token)
+}
+
+/** 划掉任务后进程列表可能仍保留旧宿主。只有确认进程退出才能覆盖 launch.cfg。 */
+internal suspend fun awaitOcs2Exit(
+    running: () -> Boolean?,
+    pause: suspend () -> Unit = { delay(100) },
+): Boolean {
+    repeat(25) {
+        if (running() == false) return true
+        pause()
+    }
+    return running() == false
 }

@@ -81,7 +81,7 @@ import com.tyranor.next.theme.glassBorder
 import com.tyranor.next.ui.common.AppAlertDialog
 import com.tyranor.next.ui.common.AppDialogContentVerticalPadding
 import com.tyranor.next.ui.common.AppNavItem
-import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.NoIndication
 import com.tyranor.next.ui.common.motion.MotionHaptics
 import com.tyranor.next.ui.common.motion.PressSquishDefaults
@@ -804,7 +804,7 @@ private fun QuickActionCover(
 }
 
 /**
- * 名称修改弹窗：输入框走统一 [AppSearchField]，键盘「完成」动作在内容有效时直接保存。
+ * 名称修改弹窗：输入框走统一 [AppInputField]，键盘「完成」动作在内容有效时直接保存。
  * 与长按操作弹窗串行展示（弹窗内再弹窗），保存后回到长按弹窗。
  */
 @Composable
@@ -872,16 +872,16 @@ private fun RenameGameDialog(
                             onSelectedIndexChange = { editing = it },
                         )
                     }
-                    AppSearchField(
-                        query = title,
-                        onQueryChange = ::change,
-                        onSearch = {
+                    AppInputField(
+                        value = title,
+                        onValueChange = ::change,
+                        onSubmit = {
                             if (canConfirm) exitHandle.closeThen { onConfirm(edit) } else invalidShake++
                         },
                         modifier = Modifier.shakeOnTrigger(invalidShake),
                         imeAction = ImeAction.Done,
                         leadingIcon = painterResource(R.drawable.ic_sheet_rename),
-                        iconContentDescription = language?.label() ?: stringResource(R.string.titles_custom),
+                        label = language?.label() ?: stringResource(R.string.titles_custom),
                         textStyle = MaterialTheme.typography.bodyMedium,
                     )
                     if (custom != null || language == null) {

@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.tyranor.next.R
 import com.tyranor.next.core.game.dossier.DossierError
@@ -44,7 +45,7 @@ import com.tyranor.next.theme.TextColor
 import com.tyranor.next.ui.common.AppAlertDialog
 import com.tyranor.next.ui.common.AppNavItem
 import com.tyranor.next.ui.common.AppRadioRow
-import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.DialogActionButton
 import com.tyranor.next.ui.common.DialogActionRole
 import com.tyranor.next.ui.common.NoIndication
@@ -307,11 +308,12 @@ private fun DossierSearch(
 ) {
     // 弹窗正文内的输入框禁用点击反馈
     CompositionLocalProvider(LocalIndication provides NoIndication) {
-        AppSearchField(
-            query = query,
-            onQueryChange = onQueryChange,
+        AppInputField(
+            value = query,
+            onValueChange = onQueryChange,
+            imeAction = ImeAction.Search,
             leadingIcon = painterResource(R.drawable.ic_game_search),
-            iconContentDescription = stringResource(label),
+            label = stringResource(label),
             textStyle = MaterialTheme.typography.bodyMedium,
         )
     }

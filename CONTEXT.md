@@ -43,7 +43,7 @@ CatSystem2 游戏光盘的 ISO 或 MDF 整盘镜像，需先提取为游戏文�
 _Avoid_: ROM（专指主机游戏文件）、压缩包、安装包
 
 **封包密钥（Game Key）**:
-用户为单个 CatSystem2 游戏提供、用于还原加密 KIF 封包内文件名的密钥，保存为游戏根目录的 `game-key.json`；未提供时由 OCS2 从游戏主程序读取。
+用户为单个 CatSystem2 游戏提供的密钥，保存在游戏根目录的 `game-key.json`。它可包含用于还原加密 KIF 文件名的名称密钥、用于读取 FrontWing `.int.FWP` 安装介质的启动密码，或同时包含两者。
 _Avoid_: 激活码、序列号、解压密码
 
 **Ethornell / BGI（ETHORNELL）**:

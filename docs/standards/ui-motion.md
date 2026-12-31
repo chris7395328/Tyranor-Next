@@ -77,13 +77,14 @@
 - **删除消散与扯动**：删除一经确认，对象在逻辑上已经不存在，只是视觉还在播——消散期间该卡片的触摸由 `Modifier.dissolve` 自己吞掉并退出无障碍树（点击 / 长按处理器里**不要**再写 `if (dissolve.running) return` 之类的守卫）；确认后的删除用 `NonCancellable` 保证做完。卡片类删除用 `ui/common/motion/DeleteEffect.kt` 的 `DissolveState` + `Modifier.dissolve` / `dissolveTint`（先播消散再删数据；游戏库经 `dissolvingGames` 按 uri 登记）；`pressSquish` 的单个控件拖出范围后被橡皮筋「扯动」并弹回，整卡（`pressSquishGroup`，仅限约一行高的入口卡片）不扯动。这些只改变交互过程中的绘制，静止外观不变。首页「快捷启动 + 最近打开」共用同一个 `LazyVerticalGrid`，快捷启动卡是稳定 key 的整行网格项，「加载中 / 空状态 / 有记录」只替换其后的项；不要再拆成各画一份快捷启动卡的两个容器交叉淡入（删光记录时快捷启动卡会抖动）。删除消散播到约一半就删数据，补位用 `MotionTokens.reflow`。
 - **下拉条目**：设置类下拉统一使用 `ui/common/OverlayDropdownPreference.kt`，不直接 import Miuix 同名组件。右侧当前值保留原地模糊替换。按用户最新要求，下拉为无选框选择：展开后不绘制椭圆高亮、选中底色或勾选，只以文字主题色表示当前已选项；长按原条目展开或在弹层选项上长按，成立后拖动只预览候选（弹层选项全部可见、无需滚动时没有按动时长：按下的那一刻该项即进入选择状态，文字变主题色并震动一次，原已选项变回未选中样式，按下后可继续滑动改选，松手选定；需要滚动的长列表仍以长按为准），松手才一次提交。候选项文字变成主题色时震动一次，同一候选停留不重复；展开、无障碍点击、松手选定、取消与收起均不增加震动；触摸到未选项的那一刻属于切换候选，震动一次。长按前保留列表滚动，短滑、移出、禁用项、多指或系统取消不得提交。候选与业务已选值分离，`selected` 无障碍语义只反映已提交值。页内仍用 OverlayListPopup，抽屉仍用 WindowListPopup，不改库进退场动画；新增下拉照此统一。
 
-- **公共组件已内置的动效不得在页面侧重复**：`AppTopBar` 标题与 `TopBarIcon` 的页面入场（页面只需把 `AppTopBar` 放进 `ProvideEntrance`）、`AppSearchField` 的聚焦图标弹跳（编辑区域不缩放，避免水滴光标柄反复显隐；IME 提交仍委托给调用方）、`AppNavItem` 的摘要出现 / 文案替换与可用态过渡、`DialogActionButton` / `NoRipple*Button` 的可用态颜色过渡、`AppSidePanel` 条目扇出，页面侧不得再包一层同类入场或弹跳，否则会叠加两层。
+- **公共组件已内置的动效不得在页面侧重复**：`AppTopBar` 标题与 `TopBarIcon` 的页面入场（页面只需把 `AppTopBar` 放进 `ProvideEntrance`）、`AppSearchField` 的聚焦图标弹跳、`AppInputField` 的聚焦光圈与图标弹跳（编辑区域不缩放，避免水滴光标柄反复显隐；IME 提交仍委托给调用方）、`AppNavItem` 的摘要出现 / 文案替换与可用态过渡、`DialogActionButton` / `NoRipple*Button` 的可用态颜色过渡、`AppSidePanel` 条目扇出，页面侧不得再包一层同类入场或弹跳，否则会叠加两层。
 - **动效 token 与可打断**：新增 / 修改动画一律按语义选用 `ui/common/motion/MotionTokens.kt` 的 token（出现 / 消失 / 内容替换 / 布局 / 弹出 / 控件 / 按压 / 大面板进退场 / 页面 / 数值），不要随手写时长数字，保证全应用节奏一致；动画一律用弹簧并允许随时打断（从当前位置与速度转向新目标），不得用「动画进行中忽略操作」的守卫，不得在动画途中 `snapTo` 造成跳变。动画值尽量在 `graphicsLayer` / `drawBehind` / `layout` 等绘制或布局阶段读取，避免逐帧重组。
 
 - **本轮新增的具名入口**：`ContentMotion.kt` 的 `SlideSwap` 按 `direction` 决定滑入侧（正值从右、负值从左，零为原地交叉），新内容从略缩小与透明恢复，旧内容向另一侧让出、略缩小并模糊淡出；同一 `contentKey` 的内容原地更新。关闭动效直接替换。`animateContentSizeSpring` 可传 `alignment`（默认 `Alignment.TopStart`，分享预览用 `Alignment.TopCenter`）；`rememberDelayedBusy`（`ContentMotion.kt`，忙碌态延迟 220ms 才让控件置灰，更快完成的操作不闪一下）；`DissolveState.release`（删除被回滚、卡片仍在组合时放回）；`SheetMotion.kt` 的 `bounceAtTop`（抽屉在原位时向上甩的回弹）；`EntranceState.replay` 按屏幕位置（而非挂载顺序）发放入场次序；`MotionHaptics.Kind.Notice`。新增同类效果优先复用它们。
 
 ## 窗口遮罩、触摸交接与重入
 
+- **弹窗随键盘升降**：`AppAlertDialog` 的底部留白取导航栏与键盘中较高的一个，逐帧跟随键盘。键盘高度必须在弹窗自己的窗口内读取；页面窗口的数值在收起时直接归零，不得据此切换弹窗布局。密码框会切到系统安全键盘，部分系统在它升起时只报告「可见、高度 0」，约 300ms 后才给出高度，由 `SecureKeyboardLift.kt` 按上次高度先行抬起再修正，业务弹窗不要自行补偿。
 叠层窗口的共用边界见[上方实现边界](#动效与视觉反馈的实现边界强制)。这里保留弹窗与侧栏的材质和窗口行为，以及抽屉重入与页面交接规则。
 
 - **叠层窗口遮罩**：经 `syncDialogWindow` 按 Activity 实例和真实 Window 协调原生 dim 与自绘 scrim，保留一层合成暗度，不因上层出现额外叠深。嵌套窗口接受关闭时立即撤销上层 dim 资格及自绘输出，由下层继续遮住页面，让下层面板立即恢复亮度；退出中的进度更新不得复活遮罩，只有明确重开才恢复最新请求，不能在 finally 清理中无条件恢复。单窗口仍沿用原渐隐。抽屉登记自绘来源，仍不增加原生 dim；收起/抓回只交接遮罩，不破坏抽屉交互。释放走 `releaseDialogDim`，不得直接 `setDimAmount(0)` 绕过协调；注销同步撤销 `FLAG_DIM_BEHIND`，避免尚未移除的零暗度窗口抢占下层遮罩。验证须采实际屏幕合成结果，Compose `captureToImage` 无法观察 WMS 的 dim。

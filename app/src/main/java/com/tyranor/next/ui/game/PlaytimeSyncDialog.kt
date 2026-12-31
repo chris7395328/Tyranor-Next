@@ -36,7 +36,7 @@ import com.tyranor.next.core.status.HikarinagiPlaytimeLimits
 import com.tyranor.next.core.status.NextMoePlaytimeLimits
 import com.tyranor.next.ui.common.AppAlertDialog
 import com.tyranor.next.ui.common.AppNavItem
-import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppInputField
 import com.tyranor.next.ui.common.DialogActionButton
 import com.tyranor.next.ui.common.DialogActionRole
 import com.tyranor.next.ui.common.NoIndication
@@ -319,18 +319,18 @@ internal fun PlaytimeSyncDialog(
                     color = secondaryColor,
                 )
                 CompositionLocalProvider(LocalIndication provides NoIndication) {
-                    AppSearchField(
-                        query = inputText,
-                        onQueryChange = { raw ->
+                    AppInputField(
+                        value = inputText,
+                        onValueChange = { raw ->
                             userEdited = true
                             inputText = clampPlaytimeInputChars(raw)
                             showValidationError = false
                         },
-                        onSearch = { submit() },
+                        onSubmit = { submit() },
                         imeAction = ImeAction.Done,
                         keyboardType = KeyboardType.Number,
                         leadingIcon = painterResource(R.drawable.ic_sheet_play_status),
-                        iconContentDescription = stringResource(
+                        label = stringResource(
                             if (isNextMoe) {
                                 R.string.game_playtime_input_minutes_label
                             } else {
@@ -340,6 +340,7 @@ internal fun PlaytimeSyncDialog(
                         textStyle = MaterialTheme.typography.bodyMedium,
                         enabled = !writing && canSubmit,
                         modifier = Modifier.shakeOnTrigger(rejectCount, amplitude = 6.dp),
+                        isError = inputError != null,
                     )
                 }
                 BlurCrossfade(targetState = feedback, label = "playtimeInputFeedback") { state ->

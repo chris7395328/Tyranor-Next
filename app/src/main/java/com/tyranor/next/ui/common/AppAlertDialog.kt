@@ -17,10 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -216,8 +217,6 @@ internal fun AppAlertDialog(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
-    // 键盘可见时 IME 区域已包含底部导航栏，底部避让必须二选一（见下方 imePadding/navigationBarsPadding）
-    val imeVisible = WindowInsets.ime.getBottom(density) > 0
     // 卡片滑入行程 = 卡片高度 + 底部留白与导航栏（见 graphicsLayer）
     val dialogTravelPx = with(density) { 96.dp.toPx() }
     // 「普通」动效档沿用原版：以整屏高度为行程
@@ -225,6 +224,7 @@ internal fun AppAlertDialog(
     val enhanced = MotionMode.enhanced
     // 弹窗所在的平台窗口：关闭开始时立即变为不可触摸，退场期间点击直接落到下层页面
     val dialogWindow = remember { arrayOfNulls<Window>(1) }
+    val secureInputFocus = remember { SecureInputFocus() }
     val entrance = rememberEntranceState(respectGate = false)
     // 正文区域高度上限随屏幕自适应：固定 420dp 会在长列表（如 Artemis 全版本）末条截断
     val textMaxHeight = (configuration.screenHeightDp * 0.62f).dp.coerceIn(280.dp, 560.dp)
@@ -504,15 +504,17 @@ internal fun AppAlertDialog(
             onScrimTap = if (passTouchesDuringExit) null else { { scrimTapDuringExit(it) } },
             drawnOnly = passTouchesDuringExit,
         ) {
+            val secureKeyboardLift = rememberSecureKeyboardLift(secureInputFocus)
             // 弹窗整体（卡片 + 可选的超框内容）：底部对齐，从屏底弹入
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .then(when {
-                        isTabletScreen() -> Modifier.safeDrawingPadding()
-                        imeVisible -> Modifier.imePadding()
-                        else -> Modifier.navigationBarsPadding()
-                    })
+                    // 取导航栏与键盘中较高的一个，随键盘逐帧升降。必须在弹窗窗口内读取：
+                    // 页面窗口的键盘高度在收起时直接归零，据此切换会让卡片一帧落到底部。
+                    .windowInsetsPadding(
+                        (if (isTabletScreen()) WindowInsets.safeDrawing else WindowInsets.navigationBars.union(WindowInsets.ime))
+                            .union(secureKeyboardLift),
+                    )
                     .padding(12.dp)
                     .widthIn(max = AppDialogMaxWidth)
                     .fillMaxWidth()
@@ -565,7 +567,10 @@ internal fun AppAlertDialog(
                         }
                         // 仅为弹窗子组件提供取色上下文，使输入框与标签指示器和面板形成反差；
                         // 不把弹窗条目色扩展到页内组件，也不由页面调用方覆盖公共组件颜色。
-                        CompositionLocalProvider(LocalAppDialogContent provides true) {
+                        CompositionLocalProvider(
+                            LocalAppDialogContent provides true,
+                            LocalSecureInputFocus provides secureInputFocus,
+                        ) {
                             WithoutPressIndication {
                             ProvideEntrance(entrance) {
                                 Column(
