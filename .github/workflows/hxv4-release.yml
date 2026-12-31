@@ -6,7 +6,7 @@ on:
       release_tag:
         description: GitHub Release tag to publish
         required: false
-        default: v1.89-hxv4
+        default: v1.90-hxv4
         type: string
 
 permissions:
@@ -86,7 +86,7 @@ jobs:
           python3 tools/check-ocs2-runtime.py --apk "$apk"
           python3 tools/siglus/build_runtime.py verify-apks "$apk"
           mkdir -p dist-apks
-          cp "$apk" dist-apks/Tyranor-Next-v1.89-hxv4-arm64-v8a.apk
+          cp "$apk" dist-apks/Tyranor-Next-v1.90-hxv4-arm64-v8a.apk
 
       - name: Assemble & verify side-by-side Release APK (com.tyranor.next.hxv4)
         env:
@@ -104,49 +104,49 @@ jobs:
           grep -q "application-label:'Tyranor Hxv4'" <<< "$badging_sbs"
           python3 tools/check-krkrwgpu3-runtime.py "$apk_sbs"
           python3 tools/siglus/build_runtime.py verify-apks "$apk_sbs"
-          cp "$apk_sbs" dist-apks/Tyranor-Next-v1.89-hxv4-sidebyside-arm64-v8a.apk
+          cp "$apk_sbs" dist-apks/Tyranor-Next-v1.90-hxv4-sidebyside-arm64-v8a.apk
           (cd dist-apks && sha256sum *.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
 
       - name: Publish dual APK Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ inputs.release_tag || 'v1.89-hxv4' }}
+          TAG_NAME: ${{ inputs.release_tag || 'v1.90-hxv4' }}
         run: |
           set -euo pipefail
-          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+-hxv4$ ]]; then
-            echo "Invalid release_tag: $TAG_NAME (expected ^v[0-9]+.[0-9]+-hxv4$)" >&2
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?-hxv4$ ]]; then
+            echo "Invalid release_tag: $TAG_NAME (expected ^v[0-9]+.[0-9]+(.[0-9]+)?-hxv4$)" >&2
             exit 1
           fi
           kr_release="$(awk -F= '$1=="release"{print $2; exit}' build/krkrwgpu3-runtime/runtime.properties)"
           kr_sha="$(awk -F= '$1=="libkrkrwgpu3.so"{print $2; exit}' build/krkrwgpu3-runtime/runtime.properties)"
           test -n "$kr_release" && test -n "$kr_sha"
-          test -f dist-apks/Tyranor-Next-v1.89-hxv4-arm64-v8a.apk
-          test -f dist-apks/Tyranor-Next-v1.89-hxv4-sidebyside-arm64-v8a.apk
+          test -f dist-apks/Tyranor-Next-v1.90-hxv4-arm64-v8a.apk
+          test -f dist-apks/Tyranor-Next-v1.90-hxv4-sidebyside-arm64-v8a.apk
           test -f dist-apks/SHA256SUMS
           cat > dist-apks/RELEASE_NOTES.md <<EOF
-          ## Tyranor-Next v1.89 Hxv4 测试版（上游 PR #5 运行库 · arm64-v8a）
+          ## Tyranor-Next v1.90 Hxv4 测试版（上游 PR #5 + DrawDeviceD3D 修复 · arm64-v8a）
 
           ### 内置 krkrwgpu3 运行库
-          - 来源仓库：\`chris7395328/krkrwgpu3-android\`（基于上游 \`main\` 合并 \`SIRENA-Core/krkrwgpu3-android#5\` \`cxdec\` / Hxv4 分支）
+          - 来源仓库：\`chris7395328/krkrwgpu3-android\`（基于上游 \`main\` 合并 \`SIRENA-Core/krkrwgpu3-android#5\` \`cxdec\` / Hxv4 分支，并修复 \`DrawDeviceD3D\` 单主图层局部脏区上传 \`(x0, y0)\` 源偏移、接入 \`wgpu\` 零拷贝 GPU 纹理别名直连及 \`RequestInvalidation\` 转发）
           - Release 标签：\`${kr_release}\`
           - \`libkrkrwgpu3.so\` SHA-256：\`${kr_sha}\`
 
           ### 下载包说明
-          - \`Tyranor-Next-v1.89-hxv4-arm64-v8a.apk\`：标准包名 \`com.tyranor.next\`（未配置独立签名密钥时使用 debug 签名，若手机已安装正式签名版请先备份或选择共存版）。
-          - \`Tyranor-Next-v1.89-hxv4-sidebyside-arm64-v8a.apk\`：共存包名 \`com.tyranor.next.hxv4\`（桌面名称 **Tyranor Hxv4**），可与正式版 Tyranor-Next 并存安装，互不覆盖。
+          - \`Tyranor-Next-v1.90-hxv4-arm64-v8a.apk\`：标准包名 \`com.tyranor.next\`（未配置独立签名密钥时使用 debug 签名，若手机已安装正式签名版请先备份或选择共存版）。
+          - \`Tyranor-Next-v1.90-hxv4-sidebyside-arm64-v8a.apk\`：共存包名 \`com.tyranor.next.hxv4\`（桌面名称 **Tyranor Hxv4**），可与正式版 Tyranor-Next 并存安装，互不覆盖。
           - \`SHA256SUMS\`：两个 APK 的 SHA-256 校验值。
 
           ### 说明与限制
-          1. 本版已回退自研 Hxv4 / Steam 语言 / \`.cf\` / UI 补丁选项改动，恢复上游 \`KirikiriAdapter\` 启动行为，仅保留 fork 运行库源配置与上游 PR #5 运行库。
+          1. 本版宿主已同步合并上游 \`SIRENA-Core/Tyranor-Next\` 主线至 \`e9120e9\`（\`v1.90\`），并保持上游 \`KirikiriAdapter\` 启动行为（不含自研 \`-steamlang\` / \`.cf\` / UI 补丁选项覆盖）。
           2. 安装后在 Kirikiri 全局或单游戏「引擎设置」中选择 **krkrwgpu3** 内核（要求 Android 10 / API 29+）即可测试。
-          3. 本版不含语言配置覆盖逻辑（如需切换语言请在游戏内或三指菜单操作）；真实商业游戏兼容性仍需实机验证。
+          3. 本版不含语言配置覆盖逻辑（如需切换语言请在游戏内或三指菜单操作）；真实商业游戏兼容性与闪屏修复效果仍需实机验证。
           4. 默认不含私有 Cubism Core SDK（Live2D 回退为桩实现）；如需在线切换/更新运行库，可在应用内「内核切换与更新」中拉取 \`chris7395328/krkrwgpu3-android\` 正式发布。
           EOF
-          title="Tyranor-Next v1.89 Hxv4 测试版 (PR #5 · ${TAG_NAME})"
+          title="Tyranor-Next v1.90 Hxv4 测试版 (PR #5 + DrawDeviceD3D 修复 · ${TAG_NAME})"
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
-              dist-apks/Tyranor-Next-v1.89-hxv4-arm64-v8a.apk \
-              dist-apks/Tyranor-Next-v1.89-hxv4-sidebyside-arm64-v8a.apk \
+              dist-apks/Tyranor-Next-v1.90-hxv4-arm64-v8a.apk \
+              dist-apks/Tyranor-Next-v1.90-hxv4-sidebyside-arm64-v8a.apk \
               dist-apks/SHA256SUMS
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG_NAME" \
               -f sha="$GITHUB_SHA" -F force=true
@@ -159,13 +159,13 @@ jobs:
               --latest \
               --title "$title" \
               --notes-file dist-apks/RELEASE_NOTES.md \
-              dist-apks/Tyranor-Next-v1.89-hxv4-arm64-v8a.apk \
-              dist-apks/Tyranor-Next-v1.89-hxv4-sidebyside-arm64-v8a.apk \
+              dist-apks/Tyranor-Next-v1.90-hxv4-arm64-v8a.apk \
+              dist-apks/Tyranor-Next-v1.90-hxv4-sidebyside-arm64-v8a.apk \
               dist-apks/SHA256SUMS
           fi
           releases_json="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
           old_release_ids_raw="$(printf '%s' "$releases_json" | jq -r --arg keep "$TAG_NAME" \
-            '.[][] | ((.tag_name // "") as $t | select($t != $keep and ($t | test("^v[0-9]+\\.[0-9]+-hxv4$"))) | .id)')"
+            '.[][] | ((.tag_name // "") as $t | select($t != $keep and ($t | test("^v[0-9]+\\.[0-9]+(\\.[0-9]+)?-hxv4$"))) | .id)')"
           mapfile -t old_release_ids <<< "$old_release_ids_raw"
           for rel_id in ${old_release_ids[@]+"${old_release_ids[@]}"}; do
             if [ -n "$rel_id" ]; then
@@ -175,7 +175,7 @@ jobs:
           done
           tags_json="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/tags?per_page=100")"
           old_tags_raw="$(printf '%s' "$tags_json" | jq -r --arg keep "$TAG_NAME" \
-            '.[][] | ((.name // "") as $n | select($n != $keep and ($n | test("^v[0-9]+\\.[0-9]+-hxv4$"))) | $n)')"
+            '.[][] | ((.name // "") as $n | select($n != $keep and ($n | test("^v[0-9]+\\.[0-9]+(\\.[0-9]+)?-hxv4$"))) | $n)')"
           mapfile -t old_tags <<< "$old_tags_raw"
           for old_tag in ${old_tags[@]+"${old_tags[@]}"}; do
             if [ -n "$old_tag" ]; then
@@ -184,6 +184,6 @@ jobs:
             fi
           done
           final_json="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
-          count="$(printf '%s' "$final_json" | jq '[.[][] | (.tag_name // "") | select(test("^v[0-9]+\\.[0-9]+-hxv4$"))] | length')"
+          count="$(printf '%s' "$final_json" | jq '[.[][] | (.tag_name // "") | select(test("^v[0-9]+\\.[0-9]+(\\.[0-9]+)?-hxv4$"))] | length')"
           echo "Remaining hxv4 releases count: $count"
           test "$count" -eq 1

@@ -3,7 +3,8 @@
 ## 未发布
 
 - 回退此前自研的 `krkrwgpu3` Hxv4/插件兼容、`KirikiriAdapter` `.cf`/Steam 语言透传、`KrSafMirror` `SteamConfig.ini` 镜像项以及 `SettingsScreen`/`PerGameSettingsScreen` 补丁选项显示改动，恢复上游 `Tyranor-Next` 启动与设置行为；`chris7395328/krkrwgpu3-android` 运行库改为基于上游主线 `bfe8c92` 合并 `SIRENA-Core/krkrwgpu3-android#5`（`cxdec`/Hxv4 运行时解密与兼容插件），保留 `json.dll`（`7426327`）、旧存档/AutoPath（`ea6112b`）、`TextRender` 多字节转义（`6258c7a`）、同级归档虚拟目录解析（`417d95b`）与 `motionplayer` 点击修复（`bfe8c92`）。
-- 调整 fork 发布工作流（`chris7395328/krkrwgpu3-android` 的 `fork-native-release.yml` 与本仓库 `hxv4-release.yml`）：每次构建覆盖旧 Release 并清理历史 Release 与旧标签，仅保留最新单一发布。
+- 修复 `chris7395328/krkrwgpu3-android` 中 `DrawDeviceD3D` 单主图层增量路径（`SteamDrawDevice.dll` / `DrawDeviceD2D.dll`）局部脏区上传漏算 `(x0, y0)` 源偏移导致的下半屏闪屏、断层错位与漏刷新，接入 `wgpu` 零拷贝 GPU 纹理别名直连并补齐 `RequestInvalidation` 转发、`needFree` 释放、`DrawBuffer` alpha 恢复、`UpdateToDrawDevice` 重入保护及 `waitVSync=true` 下的窗口借用绑定（闪屏修复效果待实机复测验证）；同步合并 `SIRENA-Core/Tyranor-Next` 主线至 `e9120e9`（`v1.90`）。
+- 调整 fork 发布工作流（`chris7395328/krkrwgpu3-android` 的 `fork-native-release.yml` 与本仓库 `hxv4-release.yml`）：每次构建覆盖旧 Release 并清理历史 Release 与旧标签，仅保留最新单一发布（默认标签升级为 `v1.90-hxv4`）。
 - 将 krkrwgpu3 运行库的构建期拉取与应用内更新源切换为优先使用 `chris7395328/krkrwgpu3-android`；仅当该 fork 尚未发布正式 Release 时回退至上游 `SIRENA-Core/krkrwgpu3-android`，保持 `runtime.properties` 两键契约与失败关闭语义不变。
 
 - 修复 CatSystem2 镜像所在子目录与游戏同名时误报已提取的问题。
