@@ -1,4 +1,4 @@
-name: Hxv4 Dual APK Release
+name: Hxv4 Coexisting APK Release
 
 on:
   workflow_dispatch:
@@ -24,12 +24,16 @@ jobs:
 
   release-apk:
     if: github.ref == 'refs/heads/main'
-    name: Build & Publish Dual Hxv4 APKs
+    name: Build & Publish Coexisting Signed Hxv4 APK
     needs: [siglus-native]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: write
+    env:
+      TYRANOR_APPLICATION_ID: com.tyranor.next.hxv4
+      TYRANOR_APP_LABEL: Tyranor Hxv4
+      TAG_NAME: ${{ inputs.release_tag || 'v1.90-hxv4' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -43,13 +47,54 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Validate release tag & signing secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?-hxv4$ ]]; then
+            echo "Invalid release_tag: $TAG_NAME (expected ^v[0-9]+.[0-9]+(.[0-9]+)?-hxv4$)" >&2
+            exit 1
+          fi
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            val="${!name}"
+            if [[ -z "${val//[[:space:]]/}" ]]; then
+              echo "::error::Missing or blank GitHub secret: ${name}"
+              missing=1
+            fi
+          done
+          if [[ "${missing}" -ne 0 ]]; then
+            exit 1
+          fi
+          for name in ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            val="${!name}"
+            if [[ "$val" == *$'\n'* || "$val" == *$'\r'* ]]; then
+              echo "::error::Secret ${name} must not contain newline characters"
+              exit 1
+            fi
+          done
+          umask 077
+          keystore="${RUNNER_TEMP}/tyranor-hxv4-release-check.jks"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${keystore}"
+          keytool -list \
+            -keystore "${keystore}" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD \
+            -alias "${ANDROID_KEY_ALIAS}" >/dev/null
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
         with:
           packages: platform-tools
 
       - name: Install Android SDK packages
-        run: bash tools/install-android-build-sdk.sh --with-legacy-ndk
+        run: |
+          set -euo pipefail
+          bash tools/install-android-build-sdk.sh --with-legacy-ndk
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
@@ -62,69 +107,100 @@ jobs:
 
       - name: Fetch krkrwgpu3 and OCS2 runtimes
         run: |
+          set -euo pipefail
           rm -rf build/krkrwgpu3-runtime
-          ./gradlew fetchKrkrWgpu3Runtime fetchOcs2Runtime --no-daemon --no-configuration-cache | tee /tmp/fetch-runtime.log
-          grep -q "from chris7395328/krkrwgpu3-android" /tmp/fetch-runtime.log
+          fetch_log="${RUNNER_TEMP}/fetch-runtime.log"
+          ./gradlew fetchKrkrWgpu3Runtime fetchOcs2Runtime --no-daemon --no-configuration-cache | tee "$fetch_log"
+          grep -qF "from chris7395328/krkrwgpu3-android" "$fetch_log"
           test -f build/krkrwgpu3-runtime/runtime.properties
           cat build/krkrwgpu3-runtime/runtime.properties
 
       - name: Verify engine integration
-        run: ./gradlew :app:verifyEngineIntegration --no-daemon --no-configuration-cache
-
-      - name: Assemble & verify standard Release APK (com.tyranor.next)
         run: |
+          set -euo pipefail
+          ./gradlew :app:verifyEngineIntegration --no-daemon --no-configuration-cache
+
+      - name: Assemble & verify coexisting signed Release APK (com.tyranor.next.hxv4)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore="${RUNNER_TEMP}/tyranor-hxv4-release.jks"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${keystore}"
+          expected_cert_sha256="$(keytool -list -v \
+            -keystore "${keystore}" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD \
+            -alias "${ANDROID_KEY_ALIAS}" \
+            | awk '/SHA256:/ {gsub(":", "", $2); print tolower($2); exit}')"
+          if [[ ! "$expected_cert_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Failed to extract expected SHA-256 fingerprint from release keystore" >&2
+            exit 1
+          fi
+          export ANDROID_KEYSTORE_FILE="${keystore}"
+          rm -rf app/build/outputs/apk/release dist-apks
           ./gradlew assembleRelease --no-daemon --no-configuration-cache
+          rm -f "$keystore"
+          unset ANDROID_KEYSTORE_FILE ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD
           shopt -s nullglob
           apks=(app/build/outputs/apk/release/*.apk)
           test "${#apks[@]}" -eq 1
           apk="${apks[0]}"
           badging="$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk")"
-          grep -q "package: name='com.tyranor.next'" <<< "$badging"
+          grep -qF "package: name='com.tyranor.next.hxv4'" <<< "$badging"
+          grep -qF "application-label:'Tyranor Hxv4'" <<< "$badging"
+          cert_info="$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk")"
+          printf '%s\n' "$cert_info"
+          if grep -qiF "CN=Android Debug" <<< "$cert_info"; then
+            echo "::error::APK is signed with Android Debug key instead of fixed release keystore" >&2
+            exit 1
+          fi
+          signing_cert_sha256="$(printf '%s\n' "$cert_info" \
+            | awk '/^Signer #1 certificate SHA-256 digest:/ {val=$NF; gsub(":", "", val); print tolower(val); exit}')"
+          if [[ ! "$signing_cert_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Failed to extract valid Signer #1 SHA-256 digest from apksigner output" >&2
+            exit 1
+          fi
+          if [[ "$signing_cert_sha256" != "$expected_cert_sha256" ]]; then
+            echo "::error::APK signer digest (${signing_cert_sha256}) does not match release keystore (${expected_cert_sha256})" >&2
+            exit 1
+          fi
+          "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 -v 4 "$apk"
           python3 tools/cmvs/verify_provenance.py
           python3 tools/check-krkrwgpu3-runtime.py "$apk"
           python3 tools/check-systemnnn-runtime.py --apk "$apk"
           python3 tools/check-ocs2-runtime.py --apk "$apk"
           python3 tools/siglus/build_runtime.py verify-apks "$apk"
           mkdir -p dist-apks
-          cp "$apk" dist-apks/Tyranor-Next-v1.90-hxv4-arm64-v8a.apk
-
-      - name: Assemble & verify side-by-side Release APK (com.tyranor.next.hxv4)
-        env:
-          TYRANOR_APPLICATION_ID: com.tyranor.next.hxv4
-          TYRANOR_APP_LABEL: Tyranor Hxv4
-        run: |
-          rm -rf app/build/outputs/apk/release
-          ./gradlew assembleRelease --no-daemon --no-configuration-cache
-          shopt -s nullglob
-          apks=(app/build/outputs/apk/release/*.apk)
-          test "${#apks[@]}" -eq 1
-          apk_sbs="${apks[0]}"
-          badging_sbs="$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$apk_sbs")"
-          grep -q "package: name='com.tyranor.next.hxv4'" <<< "$badging_sbs"
-          grep -q "application-label:'Tyranor Hxv4'" <<< "$badging_sbs"
-          python3 tools/check-krkrwgpu3-runtime.py "$apk_sbs"
-          python3 tools/siglus/build_runtime.py verify-apks "$apk_sbs"
-          cp "$apk_sbs" dist-apks/Tyranor-Next-v1.90-hxv4-sidebyside-arm64-v8a.apk
+          printf '%s\n' "$signing_cert_sha256" > dist-apks/SIGNING_CERT_SHA256
+          apk_name="Tyranor-Next-${TAG_NAME}-sidebyside-arm64-v8a.apk"
+          cp "$apk" "dist-apks/${apk_name}"
           (cd dist-apks && sha256sum *.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
 
-      - name: Publish dual APK Release
+      - name: Publish coexisting signed APK Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ inputs.release_tag || 'v1.90-hxv4' }}
         run: |
           set -euo pipefail
-          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?-hxv4$ ]]; then
-            echo "Invalid release_tag: $TAG_NAME (expected ^v[0-9]+.[0-9]+(.[0-9]+)?-hxv4$)" >&2
-            exit 1
-          fi
+          APK_NAME="Tyranor-Next-${TAG_NAME}-sidebyside-arm64-v8a.apk"
           kr_release="$(awk -F= '$1=="release"{print $2; exit}' build/krkrwgpu3-runtime/runtime.properties)"
           kr_sha="$(awk -F= '$1=="libkrkrwgpu3.so"{print $2; exit}' build/krkrwgpu3-runtime/runtime.properties)"
+          signing_cert_sha256="$(cat dist-apks/SIGNING_CERT_SHA256)"
           test -n "$kr_release" && test -n "$kr_sha"
-          test -f dist-apks/Tyranor-Next-v1.90-hxv4-arm64-v8a.apk
-          test -f dist-apks/Tyranor-Next-v1.90-hxv4-sidebyside-arm64-v8a.apk
+          [[ "$signing_cert_sha256" =~ ^[0-9a-f]{64}$ ]]
+          test -f "dist-apks/${APK_NAME}"
           test -f dist-apks/SHA256SUMS
           cat > dist-apks/RELEASE_NOTES.md <<EOF
-          ## Tyranor-Next v1.90 Hxv4 测试版（上游 PR #5 + DrawDeviceD3D 修复 · arm64-v8a）
+          ## Tyranor-Next ${TAG_NAME} 共存固定签名测试版（上游 PR #5 + DrawDeviceD3D 修复 · arm64-v8a）
+
+          ### 包名与固定签名
+          - 应用包名：\`com.tyranor.next.hxv4\`（桌面名称 **Tyranor Hxv4**），可与原版 \`com.tyranor.next\` 共存安装、互不覆盖。
+          - 固定签名证书 SHA-256 指纹：\`${signing_cert_sha256}\`（已通过 \`apksigner\` 校验与发布密钥一致且非 Debug 签名；APK 已通过 16 KiB \`zipalign\` 校验）。
+          - 后续同系列构建将沿用此固定签名，可直接覆盖升级无需卸载；若手机上仍安装有早期 Debug 签名的 **Tyranor Hxv4**，请先卸载一次再安装本版。
 
           ### 内置 krkrwgpu3 运行库
           - 来源仓库：\`chris7395328/krkrwgpu3-android\`（基于上游 \`main\` 合并 \`SIRENA-Core/krkrwgpu3-android#5\` \`cxdec\` / Hxv4 分支，并修复 \`DrawDeviceD3D\` 单主图层局部脏区上传 \`(x0, y0)\` 源偏移、接入 \`wgpu\` 零拷贝 GPU 纹理别名直连及 \`RequestInvalidation\` 转发）
@@ -132,53 +208,67 @@ jobs:
           - \`libkrkrwgpu3.so\` SHA-256：\`${kr_sha}\`
 
           ### 下载包说明
-          - \`Tyranor-Next-v1.90-hxv4-arm64-v8a.apk\`：标准包名 \`com.tyranor.next\`（未配置独立签名密钥时使用 debug 签名，若手机已安装正式签名版请先备份或选择共存版）。
-          - \`Tyranor-Next-v1.90-hxv4-sidebyside-arm64-v8a.apk\`：共存包名 \`com.tyranor.next.hxv4\`（桌面名称 **Tyranor Hxv4**），可与正式版 Tyranor-Next 并存安装，互不覆盖。
-          - \`SHA256SUMS\`：两个 APK 的 SHA-256 校验值。
+          - \`${APK_NAME}\`：共存固定签名版安装包（arm64-v8a，包名 \`com.tyranor.next.hxv4\`）。
+          - \`SHA256SUMS\`：APK 的 SHA-256 校验值。
 
           ### 说明与限制
           1. 本版宿主已同步合并上游 \`SIRENA-Core/Tyranor-Next\` 主线至 \`e9120e9\`（\`v1.90\`），并保持上游 \`KirikiriAdapter\` 启动行为（不含自研 \`-steamlang\` / \`.cf\` / UI 补丁选项覆盖）。
           2. 安装后在 Kirikiri 全局或单游戏「引擎设置」中选择 **krkrwgpu3** 内核（要求 Android 10 / API 29+）即可测试。
-          3. 本版不含语言配置覆盖逻辑（如需切换语言请在游戏内或三指菜单操作）；真实商业游戏兼容性与闪屏修复效果仍需实机验证。
+          3. 本版不含语言配置覆盖逻辑（如需切换语言请在游戏内或三指菜单操作）；更多商业游戏兼容性仍需实机验证。
           4. 默认不含私有 Cubism Core SDK（Live2D 回退为桩实现）；如需在线切换/更新运行库，可在应用内「内核切换与更新」中拉取 \`chris7395328/krkrwgpu3-android\` 正式发布。
           EOF
-          title="Tyranor-Next v1.90 Hxv4 测试版 (PR #5 + DrawDeviceD3D 修复 · ${TAG_NAME})"
-          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          title="Tyranor-Next ${TAG_NAME} 共存固定签名测试版 (PR #5 + DrawDeviceD3D 修复)"
+          releases_json="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+          existing_release_id="$(printf '%s' "$releases_json" | jq -r --arg tag "$TAG_NAME" \
+            '[.[][] | select((.draft // false) == false and (.tag_name // "") == $tag and .id != null) | .id] | first // ""')"
+          if [[ -n "$existing_release_id" ]]; then
             gh release upload "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
-              dist-apks/Tyranor-Next-v1.90-hxv4-arm64-v8a.apk \
-              dist-apks/Tyranor-Next-v1.90-hxv4-sidebyside-arm64-v8a.apk \
+              "dist-apks/${APK_NAME}" \
               dist-apks/SHA256SUMS
+            assets_json="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases/$existing_release_id/assets?per_page=100")"
+            stale_asset_ids_raw="$(printf '%s' "$assets_json" | jq -r --arg apk "$APK_NAME" \
+              '.[][] | select(.id != null and (.name // "") != $apk and (.name // "") != "SHA256SUMS") | .id')"
+            mapfile -t stale_asset_ids <<< "$stale_asset_ids_raw"
+            for asset_id in ${stale_asset_ids[@]+"${stale_asset_ids[@]}"}; do
+              if [[ -n "$asset_id" ]]; then
+                echo "Deleting stale release asset id: $asset_id"
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id"
+              fi
+            done
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG_NAME" \
               -f sha="$GITHUB_SHA" -F force=true
             gh release edit "$TAG_NAME" --repo "$GITHUB_REPOSITORY" \
-              --latest --title "$title" --notes-file dist-apks/RELEASE_NOTES.md
+              --draft=false --prerelease=false --latest --title "$title" --notes-file dist-apks/RELEASE_NOTES.md
           else
+            if gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG_NAME" >/dev/null 2>&1; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG_NAME" \
+                -f sha="$GITHUB_SHA" -F force=true
+            fi
             gh release create "$TAG_NAME" \
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --latest \
               --title "$title" \
               --notes-file dist-apks/RELEASE_NOTES.md \
-              dist-apks/Tyranor-Next-v1.90-hxv4-arm64-v8a.apk \
-              dist-apks/Tyranor-Next-v1.90-hxv4-sidebyside-arm64-v8a.apk \
+              "dist-apks/${APK_NAME}" \
               dist-apks/SHA256SUMS
           fi
-          releases_json="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
-          old_release_ids_raw="$(printf '%s' "$releases_json" | jq -r --arg keep "$TAG_NAME" \
-            '.[][] | ((.tag_name // "") as $t | select($t != $keep and ($t | test("^v[0-9]+\\.[0-9]+(\\.[0-9]+)?-hxv4$"))) | .id)')"
+          old_releases_json="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+          old_release_ids_raw="$(printf '%s' "$old_releases_json" | jq -r --arg keep "$TAG_NAME" \
+            '.[][] | select(.id != null) | ((.tag_name // "") as $t | select(((.draft // false) == true and $t == $keep) or ($t != $keep and ($t | test("^v[0-9]+\\.[0-9]+(\\.[0-9]+)?-hxv4$")))) | .id)')"
           mapfile -t old_release_ids <<< "$old_release_ids_raw"
           for rel_id in ${old_release_ids[@]+"${old_release_ids[@]}"}; do
-            if [ -n "$rel_id" ]; then
+            if [[ -n "$rel_id" ]]; then
               echo "Deleting old release id: $rel_id"
               gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$rel_id"
             fi
           done
           tags_json="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/tags?per_page=100")"
           old_tags_raw="$(printf '%s' "$tags_json" | jq -r --arg keep "$TAG_NAME" \
-            '.[][] | ((.name // "") as $n | select($n != $keep and ($n | test("^v[0-9]+\\.[0-9]+(\\.[0-9]+)?-hxv4$"))) | $n)')"
+            '.[][] | ((.name // "") as $n | select($n != "" and $n != $keep and ($n | test("^v[0-9]+\\.[0-9]+(\\.[0-9]+)?-hxv4$"))) | $n)')"
           mapfile -t old_tags <<< "$old_tags_raw"
           for old_tag in ${old_tags[@]+"${old_tags[@]}"}; do
-            if [ -n "$old_tag" ]; then
+            if [[ -n "$old_tag" ]]; then
               echo "Deleting old tag: $old_tag"
               gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$old_tag"
             fi
@@ -187,3 +277,15 @@ jobs:
           count="$(printf '%s' "$final_json" | jq '[.[][] | (.tag_name // "") | select(test("^v[0-9]+\\.[0-9]+(\\.[0-9]+)?-hxv4$"))] | length')"
           echo "Remaining hxv4 releases count: $count"
           test "$count" -eq 1
+          final_assets_json="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG_NAME")"
+          final_asset_count="$(printf '%s' "$final_assets_json" | jq '[.assets[].name] | length')"
+          final_assets_ok="$(printf '%s' "$final_assets_json" | jq --arg apk "$APK_NAME" '([.assets[].name] | sort) == ([$apk, "SHA256SUMS"] | sort) and all(.assets[]; .state == "uploaded")')"
+          echo "Final assets count on $TAG_NAME: $final_asset_count (exact uploaded match: $final_assets_ok)"
+          test "$final_asset_count" -eq 2
+          test "$final_assets_ok" = "true"
+
+      - name: Clean up temporary signing keystores
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP}/tyranor-hxv4-release.jks" "${RUNNER_TEMP}/tyranor-hxv4-release-check.jks"
