@@ -48,7 +48,7 @@ object KrSafMirror {
     private const val PREPARATION_LOCK_SHARDS = 64
     private val preparationLocks = ConcurrentHashMap<String, ReentrantLock>()
 
-    val BOOTSTRAP_FILE_NAMES: List<String> = listOf("patch.tjs", "ds.ini", "SteamConfig.ini")
+    val BOOTSTRAP_FILE_NAMES: List<String> = listOf("patch.tjs", "ds.ini")
 
     /**
      * 索引条目：镜像占位文件对应的 SAF 文档与其真实尺寸。尺寸未知（v1 索引）时为 -1。

@@ -23,6 +23,7 @@ jobs:
       contents: read
 
   release-apk:
+    if: github.ref == 'refs/heads/main'
     name: Build & Publish Dual Hxv4 APKs
     needs: [siglus-native]
     runs-on: ubuntu-24.04
@@ -112,6 +113,10 @@ jobs:
           TAG_NAME: ${{ inputs.release_tag || 'v1.89-hxv4' }}
         run: |
           set -euo pipefail
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+-hxv4$ ]]; then
+            echo "Invalid release_tag: $TAG_NAME (expected ^v[0-9]+.[0-9]+-hxv4$)" >&2
+            exit 1
+          fi
           kr_release="$(awk -F= '$1=="release"{print $2; exit}' build/krkrwgpu3-runtime/runtime.properties)"
           kr_sha="$(awk -F= '$1=="libkrkrwgpu3.so"{print $2; exit}' build/krkrwgpu3-runtime/runtime.properties)"
           test -n "$kr_release" && test -n "$kr_sha"
@@ -119,10 +124,10 @@ jobs:
           test -f dist-apks/Tyranor-Next-v1.89-hxv4-sidebyside-arm64-v8a.apk
           test -f dist-apks/SHA256SUMS
           cat > dist-apks/RELEASE_NOTES.md <<EOF
-          ## Tyranor-Next v1.89 Hxv4 免解包测试版（arm64-v8a）
+          ## Tyranor-Next v1.89 Hxv4 测试版（上游 PR #5 运行库 · arm64-v8a）
 
           ### 内置 krkrwgpu3 运行库
-          - 来源仓库：\`chris7395328/krkrwgpu3-android\`
+          - 来源仓库：\`chris7395328/krkrwgpu3-android\`（基于上游 \`main\` 合并 \`SIRENA-Core/krkrwgpu3-android#5\` \`cxdec\` / Hxv4 分支）
           - Release 标签：\`${kr_release}\`
           - \`libkrkrwgpu3.so\` SHA-256：\`${kr_sha}\`
 
@@ -131,20 +136,20 @@ jobs:
           - \`Tyranor-Next-v1.89-hxv4-sidebyside-arm64-v8a.apk\`：共存包名 \`com.tyranor.next.hxv4\`（桌面名称 **Tyranor Hxv4**），可与正式版 Tyranor-Next 并存安装，互不覆盖。
           - \`SHA256SUMS\`：两个 APK 的 SHA-256 校验值。
 
-          ### 实机测试使用方式
-          1. 安装后添加 Hxv4 游戏目录（如 \`lapla.exe\` 所在目录），无需在 PC 端预解包。
-          2. 在 Kirikiri 全局或单游戏「引擎设置」中选择 **krkrwgpu3** 内核（要求 Android 10 / API 29+）。
-          3. 本版已通过本地主机检查、JVM 回归与原生单库门禁；真实商业游戏（如 \`lapla.exe\`）兼容性仍需实机验证。
+          ### 说明与限制
+          1. 本版已回退自研 Hxv4 / Steam 语言 / \`.cf\` / UI 补丁选项改动，恢复上游 \`KirikiriAdapter\` 启动行为，仅保留 fork 运行库源配置与上游 PR #5 运行库。
+          2. 安装后在 Kirikiri 全局或单游戏「引擎设置」中选择 **krkrwgpu3** 内核（要求 Android 10 / API 29+）即可测试。
+          3. 本版不含语言配置覆盖逻辑（如需切换语言请在游戏内或三指菜单操作）；真实商业游戏兼容性仍需实机验证。
           4. 默认不含私有 Cubism Core SDK（Live2D 回退为桩实现）；如需在线切换/更新运行库，可在应用内「内核切换与更新」中拉取 \`chris7395328/krkrwgpu3-android\` 正式发布。
           EOF
-          title="Tyranor-Next v1.89 Hxv4 测试版 (${TAG_NAME})"
+          title="Tyranor-Next v1.89 Hxv4 测试版 (PR #5 · ${TAG_NAME})"
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG_NAME" \
-              -f sha="$GITHUB_SHA" -F force=true
             gh release upload "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
               dist-apks/Tyranor-Next-v1.89-hxv4-arm64-v8a.apk \
               dist-apks/Tyranor-Next-v1.89-hxv4-sidebyside-arm64-v8a.apk \
               dist-apks/SHA256SUMS
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG_NAME" \
+              -f sha="$GITHUB_SHA" -F force=true
             gh release edit "$TAG_NAME" --repo "$GITHUB_REPOSITORY" \
               --latest --title "$title" --notes-file dist-apks/RELEASE_NOTES.md
           else
@@ -159,10 +164,9 @@ jobs:
               dist-apks/SHA256SUMS
           fi
           releases_json="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
-          mapfile -t old_release_ids < <(
-            printf '%s' "$releases_json" | jq -r --arg keep "$TAG_NAME" \
-              '.[][] | ((.tag_name // "") as $t | select($t != $keep and ($t | test("^v[0-9]+\\.[0-9]+-hxv4"))) | .id)'
-          )
+          old_release_ids_raw="$(printf '%s' "$releases_json" | jq -r --arg keep "$TAG_NAME" \
+            '.[][] | ((.tag_name // "") as $t | select($t != $keep and ($t | test("^v[0-9]+\\.[0-9]+-hxv4$"))) | .id)')"
+          mapfile -t old_release_ids <<< "$old_release_ids_raw"
           for rel_id in ${old_release_ids[@]+"${old_release_ids[@]}"}; do
             if [ -n "$rel_id" ]; then
               echo "Deleting old release id: $rel_id"
@@ -170,10 +174,9 @@ jobs:
             fi
           done
           tags_json="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/tags?per_page=100")"
-          mapfile -t old_tags < <(
-            printf '%s' "$tags_json" | jq -r --arg keep "$TAG_NAME" \
-              '.[][] | select(.name != $keep and (.name | test("^v[0-9]+\\.[0-9]+-hxv4"))) | .name'
-          )
+          old_tags_raw="$(printf '%s' "$tags_json" | jq -r --arg keep "$TAG_NAME" \
+            '.[][] | ((.name // "") as $n | select($n != $keep and ($n | test("^v[0-9]+\\.[0-9]+-hxv4$"))) | $n)')"
+          mapfile -t old_tags <<< "$old_tags_raw"
           for old_tag in ${old_tags[@]+"${old_tags[@]}"}; do
             if [ -n "$old_tag" ]; then
               echo "Deleting old tag: $old_tag"
@@ -181,6 +184,6 @@ jobs:
             fi
           done
           final_json="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
-          count="$(printf '%s' "$final_json" | jq '[.[][] | (.tag_name // "") | select(test("^v[0-9]+\\.[0-9]+-hxv4"))] | length')"
+          count="$(printf '%s' "$final_json" | jq '[.[][] | (.tag_name // "") | select(test("^v[0-9]+\\.[0-9]+-hxv4$"))] | length')"
           echo "Remaining hxv4 releases count: $count"
           test "$count" -eq 1

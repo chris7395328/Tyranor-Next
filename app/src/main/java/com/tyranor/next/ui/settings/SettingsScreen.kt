@@ -1547,7 +1547,9 @@ private fun LazyListPlaceholder(
                         onClick = { openKrkrWgpu3KernelPage(context) },
                     )
                 }
-                DropdownRow(stringResource(R.string.engine_settings_krkr_patch_overlay), krPatchOverlayMap, krPatchOverlayMode, onKrPatchOverlayMode)
+                ExpandVisibility(visible = !isWgpu3) {
+                    DropdownRow(stringResource(R.string.engine_settings_krkr_patch_overlay), krPatchOverlayMap, krPatchOverlayMode, onKrPatchOverlayMode)
+                }
             }
         }
 

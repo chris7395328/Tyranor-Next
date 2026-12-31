@@ -1189,7 +1189,9 @@ private fun PerGameSettingsView(
                                     krKernel?.trim()?.takeIf { it in EngineSettingsStore.KR_KERNELS }
                                         ?.let { krKernelSelection(it) },
                                 ) { krKernel = it }
-                                OverrideChoice(stringResource(R.string.engine_settings_krkr_patch_overlay), krPatchOverlayMap, globalKrPatchOverlayMode, krPatchOverlayMode) { krPatchOverlayMode = it }
+                                ExpandVisibility(!isWgpu3) {
+                                    OverrideChoice(stringResource(R.string.engine_settings_krkr_patch_overlay), krPatchOverlayMap, globalKrPatchOverlayMode, krPatchOverlayMode) { krPatchOverlayMode = it }
+                                }
                             }
                         }
                         item(key = if (motionEnhanced) "krRender" else null) {

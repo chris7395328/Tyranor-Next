@@ -55,366 +55,18 @@ internal fun krEngineVersionExtra(version: String): String = when (version) {
 
 /**
  * krkrwgpu3 gameargs：首项为启动文件绝对路径，随后是渲染后端；存档目录已存在时追加
- * `-savedir`，最后附带额外 TVP 参数（如 `-steamlang` 与安全的 `.cf` 项）。
+ * `-savedir`。传入 null 表示不追加，便于纯逻辑回归。
  */
 internal fun buildKrkrWgpu3Args(
     launchEntry: String,
     output: KrWgpu3Output,
     saveDir: File?,
-    extraArgs: List<String> = emptyList(),
 ): ArrayList<String> {
     val args = arrayListOf(launchEntry, "-render=${output.renderer}")
     if (saveDir != null && saveDir.isDirectory) {
         args.add("-savedir=${saveDir.absolutePath}")
     }
-    args.addAll(extraArgs)
     return args
-}
-
-private val KR_STEAM_LANGUAGE_REGEX = Regex("(?im)^\\s*Language\\s*=\\s*([^\\r\\n#;]+)")
-private val KR_STEAM_CONFIG_INI_NAMES = listOf(
-    "SteamConfig.ini",
-    "steam_emu.ini",
-    "tenoke.ini",
-    "ALI213.ini",
-    "SmartSteamEmu.ini",
-)
-private val KR_CF_OPTION_KEY_REGEX = Regex("^[a-z0-9_-]+$")
-private val KR_CF_SKIP_KEYS = setOf("datapath", "savedir", "save-dir", "render", "arcdelim", "startup")
-
-internal fun directoryContainsSteamPlugin(root: File): Boolean {
-    val candidates = buildList {
-        add(root)
-        findCaseInsensitiveDir(root, "plugin")?.let { add(it) }
-        findCaseInsensitiveDir(root, "plugin64")?.let { add(it) }
-    }
-    return candidates.any { dir ->
-        dir.isDirectory && dir.listFiles().orEmpty().any { file ->
-            file.isFile && (
-                file.name.equals("FBFSteamPlugin.dll", ignoreCase = true) ||
-                    file.name.equals("krkrsteam.dll", ignoreCase = true)
-                )
-        }
-    }
-}
-
-internal fun normalizeKrSteamLanguage(raw: String): String {
-    val trimmed = raw.trim()
-        .removePrefix("\uFEFF")
-        .substringBefore(';')
-        .substringBefore('#')
-        .trim()
-        .let { v ->
-            if (v.length >= 2 && (
-                    (v.startsWith('"') && v.endsWith('"')) ||
-                        (v.startsWith('\'') && v.endsWith('\''))
-                    )
-            ) {
-                v.substring(1, v.length - 1).trim()
-            } else {
-                v
-            }
-        }
-    val lower = trimmed.lowercase(Locale.ROOT)
-    return when (lower) {
-        "schinese", "simplified chinese", "chinese (simplified)",
-        "zh-cn", "zh_cn", "zh-hans", "zh_hans", "zh-sg", "zh_sg",
-        "zh", "chs", "sc", "cn", "简体", "简体中文", "中文" -> "schinese"
-        "tchinese", "traditional chinese", "chinese (traditional)",
-        "zh-tw", "zh_tw", "zh-hk", "zh_hk", "zh-mo", "zh_mo",
-        "zh-hant", "zh_hant", "cht", "tc", "tw", "hk",
-        "繁体", "繁體", "繁体中文", "繁體中文" -> "tchinese"
-        "japanese", "ja", "ja-jp", "ja_jp", "jp", "jpn", "日本語", "日语" -> "japanese"
-        "english", "en", "en-us", "en_us", "en-gb", "en_gb", "eng", "英文", "英语" -> "english"
-        "koreana", "korean", "ko", "ko-kr", "ko_kr", "kr", "kor" -> "koreana"
-        else -> lower
-    }
-}
-
-private fun findCaseInsensitiveFile(dir: File, targetName: String): File? {
-    if (!dir.isDirectory) return null
-    val exact = File(dir, targetName)
-    if (exact.isFile) return exact
-    return dir.listFiles().orEmpty().firstOrNull { it.isFile && it.name.equals(targetName, ignoreCase = true) }
-}
-
-private fun findCaseInsensitiveDir(dir: File, targetName: String): File? {
-    if (!dir.isDirectory) return null
-    val exact = File(dir, targetName)
-    if (exact.isDirectory) return exact
-    return dir.listFiles().orEmpty().firstOrNull { it.isDirectory && it.name.equals(targetName, ignoreCase = true) }
-}
-
-private fun readFileBytesCapped(file: File, maxBytes: Int): ByteArray? = runCatching {
-    file.inputStream().use { input ->
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(8192)
-        while (true) {
-            val n = input.read(buf)
-            if (n < 0) break
-            if (n > maxBytes - out.size()) return@use null
-            out.write(buf, 0, n)
-        }
-        out.toByteArray()
-    }
-}.getOrNull()
-
-private fun readKrSteamConfigBytes(
-    dir: File,
-    canonicalName: String,
-    allowMirrorBootstrap: Boolean,
-    mirrorReader: KrMirrorOverlayReader?,
-): ByteArray? {
-    val maxBytes = 1024 * 1024
-    val file = findCaseInsensitiveFile(dir, canonicalName)
-    if (file != null && file.isFile) {
-        val localSize = file.length()
-        if (localSize in 1L..maxBytes.toLong()) {
-            return readFileBytesCapped(file, maxBytes)
-        }
-        if (localSize > maxBytes.toLong()) {
-            return null
-        }
-    }
-    if (allowMirrorBootstrap && mirrorReader != null) {
-        return when (val mirrored = mirrorReader.read(canonicalName, maxBytes)) {
-            is KrMirrorOverlayReader.Result.Content -> mirrored.bytes
-            KrMirrorOverlayReader.Result.Absent -> null
-            is KrMirrorOverlayReader.Result.Unavailable -> {
-                Log.w(TAG, "KRKR $canonicalName source unreadable, skipping steam language probe")
-                null
-            }
-        }
-    }
-    return null
-}
-
-private fun parseKrSteamIniLanguage(bytes: ByteArray, charsetDetector: (ByteArray) -> Charset): String? {
-    val text = bytes.toString(charsetDetector(bytes)).removePrefix("\uFEFF")
-    for (match in KR_STEAM_LANGUAGE_REGEX.findAll(text)) {
-        val rawValue = match.groupValues.getOrNull(1) ?: continue
-        val value = normalizeKrSteamLanguage(rawValue)
-        if (value.isNotEmpty()) return value
-    }
-    return null
-}
-
-private fun parseKrForceLanguage(bytes: ByteArray, charsetDetector: (ByteArray) -> Charset): String? {
-    val text = bytes.toString(charsetDetector(bytes)).removePrefix("\uFEFF")
-    for (rawLine in text.lineSequence()) {
-        val line = rawLine.trim().removePrefix("\uFEFF")
-        if (line.isEmpty() || line.startsWith(';') || line.startsWith('#')) continue
-        val value = normalizeKrSteamLanguage(line)
-        if (value.isNotEmpty()) return value
-    }
-    return null
-}
-
-internal fun resolveKrSteamLanguage(
-    root: File,
-    patchOverlayMode: String,
-    mirrorReader: KrMirrorOverlayReader?,
-    charsetDetector: (ByteArray) -> Charset,
-): String? {
-    if (!root.isDirectory) return null
-    val hasSteamPlugin = directoryContainsSteamPlugin(root)
-    var parsedLanguage: String? = null
-    var sawSteamConfigIni = false
-
-    val probeDirs = buildList {
-        add(root to true)
-        findCaseInsensitiveDir(root, "plugin")?.let { add(it to false) }
-    }
-    for ((dir, isRoot) in probeDirs) {
-        if (parsedLanguage != null) break
-        for (name in KR_STEAM_CONFIG_INI_NAMES) {
-            val allowMirror = isRoot && name == "SteamConfig.ini"
-            val bytes = readKrSteamConfigBytes(dir, name, allowMirror, mirrorReader) ?: continue
-            sawSteamConfigIni = true
-            val value = parseKrSteamIniLanguage(bytes, charsetDetector)
-            if (!value.isNullOrEmpty()) {
-                parsedLanguage = value
-                break
-            }
-        }
-    }
-
-    if (parsedLanguage == null) {
-        val steamSettingsDir = findCaseInsensitiveDir(root, "steam_settings")
-        if (steamSettingsDir != null) {
-            readKrSteamConfigBytes(steamSettingsDir, "force_language.txt", false, null)?.let { bytes ->
-                sawSteamConfigIni = true
-                parsedLanguage = parseKrForceLanguage(bytes, charsetDetector)
-            }
-            if (parsedLanguage == null) {
-                readKrSteamConfigBytes(steamSettingsDir, "configs.user.ini", false, null)?.let { bytes ->
-                    sawSteamConfigIni = true
-                    parsedLanguage = parseKrSteamIniLanguage(bytes, charsetDetector)
-                }
-            }
-        }
-    }
-
-    if (parsedLanguage == null) {
-        readKrSteamConfigBytes(root, "ds.ini", true, mirrorReader)?.let { bytes ->
-            parsedLanguage = parseKrSteamIniLanguage(bytes, charsetDetector)
-        }
-    }
-
-    if (!hasSteamPlugin && !sawSteamConfigIni) return null
-    return when (patchOverlayMode) {
-        EngineSettingsStore.KR_PATCH_OVERLAY_FORCE -> "schinese"
-        EngineSettingsStore.KR_PATCH_OVERLAY_OFF -> parsedLanguage
-        else -> if (parsedLanguage != null && parsedLanguage != "english") parsedLanguage else "schinese"
-    }
-}
-
-internal fun collectSafeKrCfArgs(
-    root: File,
-    pickedLaunchEntry: String,
-    charsetDetector: (ByteArray) -> Charset,
-): List<String> {
-    if (!root.isDirectory) return emptyList()
-    val cfFiles = root.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".cf", ignoreCase = true) }
-    if (cfFiles.isEmpty()) return emptyList()
-    val entryStem = File(pickedLaunchEntry).nameWithoutExtension
-    val chosen = cfFiles.firstOrNull { it.nameWithoutExtension.equals(entryStem, ignoreCase = true) }
-        ?: cfFiles.singleOrNull()
-        ?: return emptyList()
-    if (chosen.length() <= 0L || chosen.length() > 256 * 1024L) return emptyList()
-    val bytes = runCatching { chosen.readBytes() }.getOrNull() ?: return emptyList()
-    val text = bytes.toString(charsetDetector(bytes))
-    val args = ArrayList<String>()
-    val seenKeys = HashSet<String>()
-    for (rawLine in text.lineSequence()) {
-        val line = rawLine.trim()
-        if (line.isEmpty() || line.startsWith(";") || line.startsWith("#")) continue
-        val cleaned = line.trimStart('-')
-        val eq = cleaned.indexOf('=')
-        if (eq <= 0) continue
-        val key = cleaned.substring(0, eq).trim().lowercase(Locale.ROOT)
-        if (key in KR_CF_SKIP_KEYS || !KR_CF_OPTION_KEY_REGEX.matches(key) || !seenKeys.add(key)) continue
-        var value = cleaned.substring(eq + 1).trim()
-        if (value.length >= 2 && (
-                (value.startsWith('"') && value.endsWith('"')) ||
-                    (value.startsWith('\'') && value.endsWith('\''))
-                )
-        ) {
-            value = unescapeKrCfQuotedValue(value.substring(1, value.length - 1))
-        }
-        args.add("-$key=$value")
-    }
-    return args
-}
-
-private fun parseAsciiHexDigit(ch: Char): Int = when (ch) {
-    in '0'..'9' -> ch - '0'
-    in 'a'..'f' -> ch - 'a' + 10
-    in 'A'..'F' -> ch - 'A' + 10
-    else -> -1
-}
-
-private fun tryReadKrCfHexEscape(raw: String, xPos: Int): Long {
-    if (xPos >= raw.length || (raw[xPos] != 'x' && raw[xPos] != 'X')) return -1L
-    var j = xPos + 1
-    var code = 0
-    var digits = 0
-    while (j < raw.length && digits < 4) {
-        val d = parseAsciiHexDigit(raw[j])
-        if (d < 0) break
-        code = (code shl 4) or d
-        j++
-        digits++
-    }
-    if (digits == 0) return -1L
-    return (j.toLong() shl 16) or (code and 0xFFFF).toLong()
-}
-
-private fun unescapeKrCfQuotedValue(raw: String): String {
-    if ('\\' !in raw) return raw
-    val out = StringBuilder(raw.length)
-    var i = 0
-    while (i < raw.length) {
-        val ch = raw[i]
-        if (ch != '\\') {
-            out.append(ch)
-            i++
-            continue
-        }
-        if (i + 1 >= raw.length) {
-            out.append('\\')
-            break
-        }
-        when (val next = raw[i + 1]) {
-            '\\' -> {
-                out.append('\\')
-                i += 2
-            }
-            '"' -> {
-                out.append('"')
-                i += 2
-            }
-            '\'' -> {
-                out.append('\'')
-                i += 2
-            }
-            'n' -> {
-                out.append('\n')
-                i += 2
-            }
-            'r' -> {
-                out.append('\r')
-                i += 2
-            }
-            't' -> {
-                out.append('\t')
-                i += 2
-            }
-            'x', 'X' -> {
-                val parsed = tryReadKrCfHexEscape(raw, i + 1)
-                if (parsed < 0L) {
-                    out.append('\\').append(next)
-                    i += 2
-                } else {
-                    val code = (parsed and 0xFFFFL).toInt()
-                    val nextPos = (parsed ushr 16).toInt()
-                    when {
-                        code == 0 -> {
-                            i = nextPos
-                        }
-                        code in 0xD800..0xDBFF -> {
-                            val lowParsed = if (nextPos + 1 < raw.length && raw[nextPos] == '\\') {
-                                tryReadKrCfHexEscape(raw, nextPos + 1)
-                            } else {
-                                -1L
-                            }
-                            val lowCode = if (lowParsed >= 0L) (lowParsed and 0xFFFFL).toInt() else -1
-                            if (lowCode in 0xDC00..0xDFFF) {
-                                out.append(code.toChar()).append(lowCode.toChar())
-                                i = (lowParsed ushr 16).toInt()
-                            } else {
-                                out.append('\uFFFD')
-                                i = nextPos
-                            }
-                        }
-                        code in 0xDC00..0xDFFF -> {
-                            out.append('\uFFFD')
-                            i = nextPos
-                        }
-                        else -> {
-                            out.append(code.toChar())
-                            i = nextPos
-                        }
-                    }
-                }
-            }
-            else -> {
-                out.append('\\').append(next)
-                i += 2
-            }
-        }
-    }
-    return out.toString()
 }
 
 internal val kirikiriAdapter = KirikiriAdapter()
@@ -538,21 +190,7 @@ internal class KirikiriAdapter : BuiltinEngineAdapter(
         if (kernel == EngineSettingsStore.KERNEL_KRKRWGPU3) {
             val output = KrWgpu3Output.resolve(settings.krRenderer)
             val saveDir = KrSaveDirectories.location(context, game, path, settings.krScopedSaveDir, safMirror?.mirrorRoot)
-            val wgpuMirrorReader = if (prepareOverlays) {
-                safMirror?.let { createKrMirrorOverlayReader(context, it) }
-            } else {
-                null
-            }
-            val extraArgs = ArrayList<String>()
-            val engineRootDir = File(engineRoot)
-            resolveKrSteamLanguage(
-                engineRootDir,
-                settings.krPatchOverlayMode,
-                wgpuMirrorReader,
-                ::detectKrPatchCharset,
-            )?.let { extraArgs.add("-steamlang=$it") }
-            extraArgs.addAll(collectSafeKrCfArgs(engineRootDir, pickedLaunchEntry, ::detectKrPatchCharset))
-            val args = buildKrkrWgpu3Args(pickedLaunchEntry, output, saveDir, extraArgs)
+            val args = buildKrkrWgpu3Args(pickedLaunchEntry, output, saveDir)
             // krkrwgpu3 内核：gameargs 首项为启动文件绝对路径，后续为 TVP 命令行参数
             return Intent(context, KrkrWgpu3Activity::class.java).apply {
                 putGraphicsPolicyExtras(settings.krGraphics, GraphicsCapabilities.forRuntime(GraphicsFamily.KR, kernel, settings.krEngineVersion))
@@ -1005,32 +643,17 @@ internal class KirikiriAdapter : BuiltinEngineAdapter(
             if (b0 == 0xFF && b1 == 0xFE) return Charsets.UTF_16LE
             if (b0 == 0xFE && b1 == 0xFF) return Charsets.UTF_16BE
         }
-        if (bytes.size >= 4 && bytes.size % 2 == 0) {
-            var effectiveSize = bytes.size
-            while (effectiveSize >= 2 &&
-                bytes[effectiveSize - 2].toInt() == 0 &&
-                bytes[effectiveSize - 1].toInt() == 0
-            ) {
-                effectiveSize -= 2
-            }
-            if (effectiveSize >= 4) {
-                val sampleSize = effectiveSize.coerceAtMost(512)
-                val pairs = sampleSize / 2
-                var evenZeros = 0
-                var oddZeros = 0
-                var leAsciiPairs = 0
-                var beAsciiPairs = 0
-                for (i in 0 until pairs * 2 step 2) {
-                    val b0 = bytes[i].toInt() and 0xFF
-                    val b1 = bytes[i + 1].toInt() and 0xFF
-                    if (b0 == 0) evenZeros++
-                    if (b1 == 0) oddZeros++
-                    if (b1 == 0 && b0 in 0x09..0x7F) leAsciiPairs++
-                    if (b0 == 0 && b1 in 0x09..0x7F) beAsciiPairs++
+        val sampleSize = bytes.size.coerceAtMost(512)
+        if (sampleSize >= 16) {
+            var evenZeros = 0
+            var oddZeros = 0
+            for (i in 0 until sampleSize) {
+                if (bytes[i].toInt() == 0) {
+                    if (i % 2 == 0) evenZeros++ else oddZeros++
                 }
-                if (evenZeros == 0 && leAsciiPairs >= 2 && leAsciiPairs * 2 >= pairs) return Charsets.UTF_16LE
-                if (oddZeros == 0 && beAsciiPairs >= 2 && beAsciiPairs * 2 >= pairs) return Charsets.UTF_16BE
             }
+            if (oddZeros > sampleSize / 4 && oddZeros > evenZeros * 2) return Charsets.UTF_16LE
+            if (evenZeros > sampleSize / 4 && evenZeros > oddZeros * 2) return Charsets.UTF_16BE
         }
         return Charsets.UTF_8
     }
